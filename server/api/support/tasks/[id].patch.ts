@@ -14,10 +14,10 @@ const bodySchema = z.object({
 export default defineEventHandler(async (event) => {
   requireSupportAccess(event)
 
-  const idRaw = event.context.params?.id
-  const id = Number(idRaw)
+  const id = event.context.params?.id ?? ''
 
-  if (!idRaw || Number.isNaN(id) || id <= 0) {
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  if (!uuidPattern.test(id)) {
     throw createError({
       statusCode: 400,
       statusMessage: 'Identificador de tarea invalido.'

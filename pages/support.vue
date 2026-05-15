@@ -128,7 +128,7 @@ const createForm = reactive({
 })
 
 const editForm = reactive<{
-  id: number | null
+  id: string | null
   title: string
   description: string
   keywords: string

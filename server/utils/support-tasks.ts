@@ -3,7 +3,7 @@ import { dbRequest, sql } from '~/server/utils/db'
 export type SupportTaskStatus = 'pendiente' | 'finalizada'
 
 export interface SupportTask {
-  id: number
+  id: string
   title: string
   description: string | null
   keywords: string | null
@@ -16,7 +16,7 @@ export interface SupportTask {
 }
 
 type SupportTaskRow = {
-  id: number
+  id: string
   title: string
   description: string | null
   keywords: string | null
@@ -66,7 +66,7 @@ export const ensureSupportTasksTable = async () => {
     IF OBJECT_ID('dbo.SupportTasks', 'U') IS NULL
     BEGIN
       CREATE TABLE dbo.SupportTasks (
-        id INT IDENTITY(1,1) PRIMARY KEY,
+        id NVARCHAR(36) NOT NULL CONSTRAINT PK_SupportTasks PRIMARY KEY,
         title NVARCHAR(220) NOT NULL,
         description NVARCHAR(MAX) NULL,
         keywords NVARCHAR(400) NULL,
@@ -154,7 +154,10 @@ export const createSupportTask = async (payload: {
   const status: SupportTaskStatus =
     payload.status === 'finalizada' ? 'finalizada' : 'pendiente'
 
+  const id = crypto.randomUUID()
+
   const request = await dbRequest()
+  request.input('id', sql.NVarChar(36), id)
   request.input('title', sql.NVarChar(220), payload.title.trim())
   request.input('description', sql.NVarChar(sql.MAX), payload.description?.trim() || null)
   request.input('keywords', sql.NVarChar(400), payload.keywords?.trim() || null)
@@ -164,7 +167,7 @@ export const createSupportTask = async (payload: {
   request.input('completedAt', sql.DateTime2, payload.completedAt || null)
 
   const result = await request.query<SupportTaskRow>(`
-    INSERT INTO dbo.SupportTasks (title, description, keywords, module, taskDate, status, completedAt)
+    INSERT INTO dbo.SupportTasks (id, title, description, keywords, module, taskDate, status, completedAt)
     OUTPUT
       inserted.id,
       inserted.title,
@@ -177,6 +180,7 @@ export const createSupportTask = async (payload: {
       inserted.updatedAt,
       inserted.completedAt
     VALUES (
+      @id,
       @title,
       @description,
       @keywords,
@@ -196,7 +200,7 @@ export const createSupportTask = async (payload: {
 }
 
 export const updateSupportTask = async (
-  id: number,
+  id: string,
   payload: {
     title?: string
     description?: string | null
@@ -209,7 +213,7 @@ export const updateSupportTask = async (
   await ensureSupportTasksTable()
 
   const request = await dbRequest()
-  request.input('id', sql.Int, id)
+  request.input('id', sql.NVarChar(36), id)
 
   const fields: string[] = []
   let taskDateInputBound = false
