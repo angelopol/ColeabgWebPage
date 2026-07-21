@@ -167,7 +167,18 @@ export const createSupportTask = async (payload: {
   request.input('completedAt', sql.DateTime2, payload.completedAt || null)
 
   const result = await request.query<SupportTaskRow>(`
-    INSERT INTO dbo.SupportTasks (id, title, description, keywords, module, taskDate, status, completedAt)
+    INSERT INTO dbo.SupportTasks (
+      id,
+      title,
+      description,
+      keywords,
+      module,
+      taskDate,
+      status,
+      createdAt,
+      updatedAt,
+      completedAt
+    )
     OUTPUT
       inserted.id,
       inserted.title,
@@ -187,6 +198,8 @@ export const createSupportTask = async (payload: {
       @module,
       @taskDate,
       @status,
+      SYSDATETIME(),
+      SYSDATETIME(),
       CASE
         WHEN @status = 'finalizada' AND @completedAt IS NOT NULL THEN @completedAt
         WHEN @status = 'finalizada' AND @taskDate IS NOT NULL THEN CAST(@taskDate AS DATETIME2)
