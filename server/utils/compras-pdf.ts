@@ -69,7 +69,7 @@ export const buildComprasPdf = (report: ReporteCompras) => {
     text(report.entidad.direccion, margin, 40, 8)
     text(report.entidad.rif, margin, 50, 8)
     text(`Fecha de emisión: ${fechaDeReporte(report.emitido)}`, width - margin, 44, 8, false, 'right')
-    text(report.ejemplo ? `${tituloCompras} (ejemplo)` : tituloCompras, width / 2, 61, 13, true, 'center')
+    text(tituloCompras, width / 2, 61, 13, true, 'center')
     text(`Desde el ${fechaDeReporte(report.desde)} hasta el ${fechaDeReporte(report.hasta)}`, width / 2, 75, 8, false, 'center')
     let start = 0
     for (const { label, span } of gruposCompras) {

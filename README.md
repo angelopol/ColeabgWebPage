@@ -77,9 +77,10 @@ Aplicacion Nuxt 3 que reemplaza el sitio PHP legacy con:
 - Para preparar una base local o de pruebas, ejecute `npm run migrate:compras`
   con las variables de conexión de esa base. Las compilaciones de Preview
   omiten la migración automática.
-- «Ver ejemplo de Banadora» permite consultar y descargar las 12 facturas de
-  la primera quincena de octubre de 2026. Los registros de ejemplo se sirven
-  desde el archivo de referencia incluido en el módulo y están separados de SQL Server.
+- Los registros nuevos calculan el IVA, la retención y el total a partir de
+  las bases y los porcentajes indicados. Use el modo manual para ajustar los
+  montos a un documento. El panel «Generar reporte» contiene la vista previa
+  y las descargas del período seleccionado.
 
 ## Variables de entorno
 

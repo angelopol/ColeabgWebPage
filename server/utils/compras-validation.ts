@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import { camposMonto, camposTexto, conceptos, type CompraDatos, type RangoCompras } from '~/utils/compras'
+import {
+  alicuotasCompra, calcularCompra, camposMonto, camposTexto, conceptos, montoMaximoCompra,
+  type CompraDatos, type RangoCompras
+} from '~/utils/compras'
 
 const fecha = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value: string) => {
   const date = new Date(value)
@@ -9,8 +12,22 @@ const fecha = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value: string) => 
 const rangeSchema = z.object({ desde: fecha, hasta: fecha })
   .refine(({ desde, hasta }: RangoCompras) => desde <= hasta)
 
-const monto = z.number().finite().min(-99999999999.9999).max(99999999999.9999).refine((value: number) =>
+const monto = z.number().finite().min(-montoMaximoCompra).max(montoMaximoCompra).refine((value: number) =>
   Number(value.toFixed(4)) === value
+)
+
+const tasa = z.number().finite().min(0).max(100).refine((value: number) =>
+  Number(value.toFixed(4)) === value
+)
+const automatico = z.object({
+  exento: monto.refine((value: number) => value >= 0),
+  baseGeneral: monto.refine((value: number) => value >= 0),
+  baseReducida: monto.refine((value: number) => value >= 0),
+  baseAdicional: monto.refine((value: number) => value >= 0),
+  concepto: z.enum(['FC', 'ND', 'NC']),
+  calculo: z.object({ general: tasa, reducida: tasa, adicional: tasa, retencion: tasa })
+}).refine(({ calculo, ...bases }) =>
+  alicuotasCompra.every(({ tasa, base }) => !bases[base] || calculo[tasa] > 0)
 )
 
 const compraSchema = z.object({
@@ -31,6 +48,17 @@ export const parseRangoCompras = (input: unknown): RangoCompras => {
 }
 
 export const parseCompra = (input: unknown): CompraDatos => {
+  if (input && typeof input === 'object' && 'calculo' in input) {
+    const result = automatico.safeParse(input)
+    if (!result.success) {
+      throw createError({
+        statusCode: 400,
+        message: 'Ingrese bases positivas y una tasa de IVA mayor que cero para cada base usada. Los porcentajes admiten hasta cuatro decimales.'
+      })
+    }
+    const { calculo, concepto, ...bases } = result.data
+    input = { ...input, ...calcularCompra(bases, calculo, concepto) }
+  }
   const result = compraSchema.safeParse(input)
   if (!result.success) {
     throw createError({

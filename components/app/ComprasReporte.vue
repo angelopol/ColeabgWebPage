@@ -5,7 +5,6 @@ import {
 } from '~/utils/compras'
 
 defineProps<{ report: ReporteCompras }>()
-const emit = defineEmits<{ edit: [compra: Compra]; remove: [compra: Compra] }>()
 
 const valor = (compra: Compra, key: Exclude<(typeof columnasCompras)[number]['key'], 'linea'>) => {
   if (key === 'fecha') return fechaDeReporte(compra.fecha)
@@ -24,16 +23,16 @@ const valor = (compra: Compra, key: Exclude<(typeof columnasCompras)[number]['ke
       <p>Emisión {{ fechaDeReporte(report.emitido) }}</p>
     </header>
     <div class="mb-5 mt-3 text-center">
-      <h2 class="font-sans text-lg font-bold">{{ tituloCompras }}<span v-if="report.ejemplo"> · Ejemplo</span></h2>
+      <h3 class="font-sans text-lg font-bold">{{ tituloCompras }}</h3>
       <p class="text-sm">Desde el {{ fechaDeReporte(report.desde) }} hasta el {{ fechaDeReporte(report.hasta) }}</p>
     </div>
 
     <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Detalle de compras">
       <table class="ledger w-full border-collapse text-sm">
+        <colgroup v-for="group in gruposCompras" :key="group.label" :span="group.span" />
         <thead class="bg-slate-200 text-left">
           <tr class="bg-slate-100 text-center">
             <th v-for="group in gruposCompras" :key="group.label" scope="colgroup" :colspan="group.span">{{ group.label }}</th>
-            <th v-if="!report.ejemplo" rowspan="2" scope="col">Acciones</th>
           </tr>
           <tr>
             <th v-for="column in columnasCompras" :key="column.key" scope="col">{{ column.label }}</th>
@@ -44,15 +43,9 @@ const valor = (compra: Compra, key: Exclude<(typeof columnasCompras)[number]['ke
             <td v-for="{ key } in columnasCompras" :key="key" :class="esMontoCompra(key) && 'text-right tabular-nums'">
               {{ key === 'linea' ? index + 1 : valor(compra, key) }}
             </td>
-            <td v-if="!report.ejemplo">
-              <div class="flex items-center gap-3">
-                <button class="font-medium text-vino-800 underline" type="button" @click="emit('edit', compra)">Editar</button>
-                <button class="font-medium text-red-800 underline" type="button" @click="emit('remove', compra)">Eliminar</button>
-              </div>
-            </td>
           </tr>
           <tr v-if="!report.compras.length">
-            <td :colspan="columnasCompras.length + (report.ejemplo ? 0 : 1)" class="text-center">Sin compras en este período.</td>
+            <td :colspan="columnasCompras.length" class="text-center">Sin compras en este período.</td>
           </tr>
         </tbody>
         <tfoot class="bg-slate-200 font-semibold">
@@ -61,7 +54,7 @@ const valor = (compra: Compra, key: Exclude<(typeof columnasCompras)[number]['ke
             <td v-for="column in columnasCompras.slice(9, 18)" :key="column.key" class="text-right tabular-nums">
               {{ esMontoCompra(column.key) ? montoDeReporte(report.totales[column.key]) : '' }}
             </td>
-            <td :colspan="report.ejemplo ? 1 : 2"></td>
+            <td></td>
           </tr>
         </tfoot>
       </table>

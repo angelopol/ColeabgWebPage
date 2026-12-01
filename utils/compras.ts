@@ -33,6 +33,8 @@ export const conceptos = [
 
 export type CompraDatos = Record<(typeof camposTexto)[number]['key'], string>
   & Record<(typeof camposMonto)[number]['key'], number>
+export type BasesCompra = Pick<CompraDatos, 'exento' | 'baseGeneral' | 'baseReducida' | 'baseAdicional'>
+export type TasasCompra = { general: number; reducida: number; adicional: number; retencion: number }
 export type Compra = CompraDatos & { id: string }
 export type RangoCompras = { desde: string; hasta: string }
 export type ReporteCompras = RangoCompras & {
@@ -40,7 +42,41 @@ export type ReporteCompras = RangoCompras & {
   totales: Record<(typeof camposMonto)[number]['key'], number>
   entidad: { nombre: string; rif: string; direccion: string }
   emitido: string
-  ejemplo: boolean
+}
+
+export const alicuotasCompra = [
+  { tasa: 'general', base: 'baseGeneral', iva: 'ivaGeneral', label: 'General' },
+  { tasa: 'reducida', base: 'baseReducida', iva: 'ivaReducido', label: 'Reducida' },
+  { tasa: 'adicional', base: 'baseAdicional', iva: 'ivaAdicional', label: 'Adicional' }
+] as const
+
+export const tasasInicialesCompra: TasasCompra = { general: 16, reducida: 8, adicional: 0, retencion: 0 }
+export const montoMaximoCompra = 99999999999.9999
+
+const unidadesDeMonto = (value: number) => Math.round(value * 10000)
+
+// Round each percentage calculation to cents, with credit notes signed afterward.
+const aplicarTasa = (monto: number, tasa: number) => {
+  const product = BigInt(unidadesDeMonto(monto)) * BigInt(unidadesDeMonto(tasa))
+  const scale = BigInt(100000000)
+  return Number((product + scale / BigInt(2)) / scale) / 100
+}
+
+export const calcularCompra = (bases: BasesCompra, tasas: TasasCompra, concepto: string) => {
+  const ivaGeneral = aplicarTasa(bases.baseGeneral, tasas.general)
+  const ivaReducido = aplicarTasa(bases.baseReducida, tasas.reducida)
+  const ivaAdicional = aplicarTasa(bases.baseAdicional, tasas.adicional)
+  const ivaRetenido = aplicarTasa(ivaGeneral + ivaReducido + ivaAdicional, tasas.retencion)
+  const total = [
+    bases.exento, bases.baseGeneral, bases.baseReducida, bases.baseAdicional,
+    ivaGeneral, ivaReducido, ivaAdicional
+  ].reduce((sum, value) => sum + unidadesDeMonto(value), 0) / 10000
+
+  const montos = { ...bases, ivaGeneral, ivaReducido, ivaAdicional, ivaRetenido, total }
+  if (concepto === 'NC') {
+    for (const { key } of camposMonto) montos[key] = -montos[key] || 0
+  }
+  return montos
 }
 
 export const tituloCompras = 'Libro de compras I.V.A.'

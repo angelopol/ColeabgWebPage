@@ -76,7 +76,7 @@ export const buildComprasXlsx = async (report: ReporteCompras) => {
   merge(13, 18)
   row([cell(0, report.entidad.nombre, 6), cell(13, `Emisión: ${fechaDeReporte(report.emitido)}`)])
   titleRow(`${report.entidad.rif} · ${report.entidad.direccion}`)
-  titleRow(report.ejemplo ? `${tituloCompras} (ejemplo)` : tituloCompras, 5, 23)
+  titleRow(tituloCompras, 5, 23)
   titleRow(`Desde el ${fechaDeReporte(report.desde)} hasta el ${fechaDeReporte(report.hasta)}`, 6)
 
   let first = 0

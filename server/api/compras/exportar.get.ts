@@ -10,7 +10,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Formato de reporte inválido.' })
   }
   const report = await getComprasReport(event)
-  const fileName = `libro-compras${report.ejemplo ? '-ejemplo' : ''}-${report.desde}-${report.hasta}.${formato}`
+  const fileName = `libro-compras-${report.desde}-${report.hasta}.${formato}`
   const content = formato === 'pdf' ? buildComprasPdf(report) : await buildComprasXlsx(report)
   setResponseHeader(event, 'Content-Type', formato === 'pdf'
     ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
