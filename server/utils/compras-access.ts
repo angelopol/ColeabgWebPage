@@ -40,20 +40,22 @@ export const openComprasSession = (event: H3Event, password: string) => {
     path,
     maxAge
   })
+  return Number(expires) * 1000
 }
 
-export const hasComprasAccess = (event: H3Event) => {
+export const comprasAccessExpiration = (event: H3Event) => {
   const token = getCookie(event, cookie)
   const config = credentials(event)
-  if (!config || !token || !/^\d{10,}\.[\w-]{43}$/.test(token)) return false
+  if (!config || !token || !/^\d{10,}\.[\w-]{43}$/.test(token)) return null
 
   const [expires, signature] = token.split('.')
-  if (Number(expires) <= Math.floor(Date.now() / 1000)) return false
+  if (Number(expires) <= Math.floor(Date.now() / 1000)) return null
   return timingSafeEqual(Buffer.from(signature, 'base64url'), sessionSignature(expires, config))
+    ? Number(expires) * 1000 : null
 }
 
 export const requireComprasAccess = (event: H3Event) => {
-  if (!hasComprasAccess(event)) {
+  if (!comprasAccessExpiration(event)) {
     throw createError({ statusCode: 401, statusMessage: 'Ingrese la contraseña del libro de compras.' })
   }
 }

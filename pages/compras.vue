@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {
-  conceptos, fechaDeReporte, fechaLocalCompras, montoDeReporte,
-  type Compra, type CompraDatos, type ReporteCompras, type TasasCompra
+  calcularCompra, camposMonto, camposTexto, conceptos, construirReporteCompras, fechaDeReporte, fechaLocalCompras,
+  montoDeReporte, montoMaximoCompra, type Compra, type RangoCompras, type ReporteCompras
 } from '~/utils/compras'
+import { abrirAlmacenCompras, guardarPeriodoCompras, leerPeriodoCompras, type CompraEntrada } from '~/utils/compras-offline'
 
 definePageMeta({ fullWidth: true })
 useHead({ title: 'Libro de compras | Colegio de Abogados', meta: [{ name: 'robots', content: 'noindex' }] })
@@ -25,6 +26,25 @@ const dialogError = ref('')
 const modal = ref<'editor' | 'delete' | 'report' | null>(null)
 const selected = ref<Compra | null>(null)
 const search = ref('')
+const activeRange = ref<RangoCompras>({ ...monthRange })
+const complete = ref(false)
+const connected = ref(true)
+const offlineReady = ref(false)
+const syncing = ref(false)
+let store: Awaited<ReturnType<typeof abrirAlmacenCompras>>
+type Queue = Awaited<ReturnType<typeof store.read>>['queue']
+const queue = ref<Queue>([])
+let registration: ServiceWorkerRegistration | undefined
+let channel: BroadcastChannel | undefined
+let timer: ReturnType<typeof setInterval> | undefined
+let mounted = false
+const pendingIds = computed(() => new Set(queue.value.map(({ id }) => id)))
+const problems = computed(() => queue.value.filter(({ problem }) => problem))
+const retryable = computed(() => {
+  const blocked = new Set(problems.value.map(({ id }) => id))
+  return queue.value.some(({ id }) => !blocked.has(id))
+})
+const canExport = computed(() => connected.value && !queue.value.length)
 
 const normalize = (value: string) => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 const rows = computed(() => {
@@ -33,9 +53,6 @@ const rows = computed(() => {
     !term || normalize([compra.proveedor, compra.rif, compra.factura, compra.nota, compra.control].join(' ')).includes(term)
   ).slice().reverse()
 })
-const range = computed(() => listing.value
-  ? { desde: listing.value.desde, hasta: listing.value.hasta }
-  : { ...filters })
 const metrics = computed(() => {
   if (!listing.value) return []
   const { compras, totales } = listing.value
@@ -59,6 +76,8 @@ const resetSession = () => {
   closeModal()
   granted.value = false
   listing.value = null
+  queue.value = []
+  complete.value = false
   search.value = ''
   Object.assign(filters, monthRange)
 }
@@ -92,27 +111,158 @@ const perform = async (action: () => Promise<void>, fallback: string, accessActi
   }
 }
 
-const load = async () => {
-  listing.value = await $fetch<ReporteCompras>('/api/compras/reporte', { query: { ...filters } })
+const loadLocal = async () => {
+  if (!granted.value) return
+  if (!(Number(await store.session()) > Date.now())) {
+    expired()
+    return
+  }
+  // An earlier response must not paint over a period selected while IndexedDB was reading.
+  const current = activeRange.value
+  const data = await store.read(current)
+  if (!granted.value || current !== activeRange.value) return
+  queue.value = data.queue
+  complete.value = data.complete
+  listing.value = construirReporteCompras(current, data.records)
 }
-const refresh = () => perform(load, 'No se pudo cargar el libro de compras. Intenta nuevamente.')
+const loadRemote = async (range: RangoCompras) => {
+  if (!navigator.onLine) {
+    connected.value = false
+    return
+  }
+  let status: number
+  try {
+    status = await store.refresh(range)
+  } catch {
+    connected.value = false
+    return
+  }
+  if (status === 401) {
+    expired()
+    return
+  }
+  connected.value = status === 200
+}
+const load = async () => {
+  activeRange.value = { ...filters }
+  guardarPeriodoCompras(activeRange.value)
+  await loadLocal()
+  await loadRemote(activeRange.value)
+  await loadLocal()
+}
+const refresh = () => perform(load, 'No se pudo cargar el libro de compras.')
+
+const registerRetry = async () => {
+  const background = (registration as (ServiceWorkerRegistration & { sync?: { register(tag: string): Promise<void> } }) | undefined)?.sync
+  if (background && granted.value && retryable.value) {
+    await background.register(store.syncTag).catch(() => {})
+  }
+}
+const synchronize = async () => {
+  if (!granted.value || syncing.value || !navigator.onLine) return
+  syncing.value = true
+  try {
+    const result = await store.synchronize()
+    if (result === 'locked') expired()
+    else if (result === 'retry') connected.value = false
+    else {
+      await loadRemote(activeRange.value)
+      if (!mounted) return
+    }
+    await loadLocal()
+    await registerRetry()
+  } catch {
+    error.value = 'No se pudo leer la cola de compras de este dispositivo.'
+  } finally {
+    syncing.value = false
+  }
+}
+const changed = () => void loadLocal().catch(() => {
+  error.value = 'No se pudo leer el libro guardado en este dispositivo.'
+})
+const online = () => void synchronize()
+const offline = () => {
+  connected.value = false
+  void registerRetry()
+}
+const visible = () => {
+  if (document.visibilityState !== 'visible') return
+  changed()
+  if (!connected.value || retryable.value) online()
+}
+const prepareWorker = async () => {
+  if (import.meta.dev || !('serviceWorker' in navigator)) return
+  const worker = await navigator.serviceWorker.register('/compras-sw.js', {
+    scope: '/compras', updateViaCache: 'none'
+  })
+  if (worker.active) registration = worker
+  else registration = await navigator.serviceWorker.ready
+  offlineReady.value = true
+  await registerRetry()
+}
 
 onMounted(async () => {
+  mounted = true
+  connected.value = navigator.onLine
   await perform(async () => {
-    const status = await $fetch<{ granted: boolean }>('/api/compras/acceso')
-    granted.value = status.granted
-  }, 'No se pudo verificar el acceso.', true)
+    store = await abrirAlmacenCompras()
+    Object.assign(filters, leerPeriodoCompras() || monthRange)
+    activeRange.value = { ...filters }
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(store.name)
+      channel.onmessage = changed
+    }
+    window.addEventListener('online', online)
+    window.addEventListener('offline', offline)
+    document.addEventListener('visibilitychange', visible)
+    timer = setInterval(() => {
+      changed()
+      if (!connected.value || retryable.value) online()
+    }, 15000)
+    void prepareWorker().catch(() => {})
+    if (navigator.onLine) {
+      try {
+        const status = await $fetch<{ granted: boolean; expiresAt: number | null }>('/api/compras/acceso', {
+          retry: 0, timeout: 5000
+        })
+        await store.setSession(status.granted ? status.expiresAt : null)
+      } catch (issue) {
+        if ((issue as { statusCode?: number }).statusCode === 401) await store.setSession(null)
+        connected.value = false
+      }
+    }
+    granted.value = Number(await store.session()) > Date.now()
+    if (!granted.value && !connected.value) error.value = 'Conéctate a internet para iniciar o renovar el acceso en este dispositivo.'
+  }, 'No se pudo abrir el almacenamiento de compras en este navegador.', true)
   checking.value = false
-  if (granted.value) await refresh()
+  if (granted.value) {
+    await loadLocal()
+    online()
+  }
+})
+
+onBeforeUnmount(() => {
+  mounted = false
+  window.removeEventListener('online', online)
+  window.removeEventListener('offline', offline)
+  document.removeEventListener('visibilitychange', visible)
+  if (timer) clearInterval(timer)
+  channel?.close()
 })
 
 const login = async () => {
   await perform(async () => {
-    await $fetch('/api/compras/acceso', { method: 'POST', body: { password: password.value } })
+    if (!store) store = await abrirAlmacenCompras()
+    const response = await $fetch<{ expiresAt: number }>('/api/compras/acceso', {
+      method: 'POST', body: { password: password.value }, timeout: 5000
+    })
+    await store.setSession(response.expiresAt)
+    connected.value = true
     password.value = ''
     granted.value = true
-  }, 'No se pudo verificar la contraseña.', true)
-  if (granted.value) await refresh()
+    await loadLocal()
+    online()
+  }, 'No se pudo verificar el acceso. Comprueba tu conexión y vuelve a intentar.', true)
 }
 
 const openEditor = (compra: Compra | null = null) => {
@@ -121,30 +271,59 @@ const openEditor = (compra: Compra | null = null) => {
   modal.value = 'editor'
 }
 
-const save = (record: CompraDatos & { calculo?: TasasCompra }) =>
+const save = (record: CompraEntrada) =>
   perform(async () => {
-    const id = selected.value?.id
-    await $fetch(id ? `/api/compras/registros/${id}` : '/api/compras/registros', {
-      method: id ? 'PUT' : 'POST',
-      body: record
-    })
+    if (!(Number(await store.session()) > Date.now())) return expired()
+    const previous = selected.value
+    const id = previous?.id || crypto.randomUUID()
+    const { calculo, ...values } = record
+    const snapshot = { ...values, id }
+    delete (snapshot as Compra).revision
+    for (const { key } of camposTexto) snapshot[key] = values[key].trim()
+    if (calculo) Object.assign(snapshot, calcularCompra(values, calculo, values.concepto))
+    if (camposMonto.some(({ key }) => Math.abs(snapshot[key]) > montoMaximoCompra)) {
+      dialogError.value = 'El total o alguno de los importes supera el máximo permitido.'
+      return
+    }
+    await store.enqueue({ id, kind: previous ? 'update' : 'create', revision: previous?.revision, compra: record, snapshot })
     closeModal()
-    feedback.value = id ? 'Compra actualizada.' : 'Compra registrada.'
-    const displayedRange = range.value
-    filters.desde = record.fecha < displayedRange.desde ? record.fecha : displayedRange.desde
-    filters.hasta = record.fecha > displayedRange.hasta ? record.fecha : displayedRange.hasta
+    feedback.value = previous ? 'Cambios guardados en este dispositivo.' : 'Compra guardada en este dispositivo.'
+    const { desde, hasta } = activeRange.value
+    filters.desde = record.fecha < desde ? record.fecha : desde
+    filters.hasta = record.fecha > hasta ? record.fecha : hasta
+    activeRange.value = { ...filters }
+    guardarPeriodoCompras(activeRange.value)
     search.value = ''
-    await load()
-  }, 'No se pudo actualizar el libro de compras.')
+    await loadLocal()
+    void registerRetry()
+    online()
+  }, 'No se pudo guardar la compra en este dispositivo.')
 
 const remove = () => perform(async () => {
+  if (!(Number(await store.session()) > Date.now())) return expired()
   if (!selected.value) return
-  await $fetch(`/api/compras/registros/${selected.value.id}`, { method: 'DELETE' })
+  const snapshot = { ...selected.value }
+  await store.enqueue({ id: snapshot.id, kind: 'delete', revision: snapshot.revision, snapshot })
   closeModal()
-  feedback.value = 'Compra eliminada.'
-  Object.assign(filters, range.value)
-  await load()
-}, 'No se pudo actualizar el libro de compras.')
+  feedback.value = 'Eliminación guardada en este dispositivo.'
+  await loadLocal()
+  void registerRetry()
+  online()
+}, 'No se pudo guardar la eliminación en este dispositivo.')
+
+const discard = (id: string) => perform(async () => {
+  if (!window.confirm('¿Descartar los cambios pendientes de esta compra en este dispositivo?')) return
+  await store.discard(id)
+  await loadLocal()
+  online()
+}, 'No se pudieron descartar los cambios pendientes.')
+
+const preview = async (range: RangoCompras) => {
+  if (connected.value) await loadRemote(range)
+  if (!granted.value) return null
+  const data = await store.read(range)
+  return { report: construirReporteCompras(range, data.records), complete: data.complete }
+}
 </script>
 
 <template>
@@ -171,6 +350,15 @@ const remove = () => perform(async () => {
         </div>
 
         <div class="space-y-4 bg-slate-50 px-4 py-5 sm:px-6">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" aria-live="polite">
+            <strong>{{ connected ? 'En línea' : 'Trabajando sin conexión' }}</strong>
+            <span v-if="syncing">Sincronizando…</span>
+            <span v-else-if="queue.length === 1">1 cambio pendiente</span>
+            <span v-else-if="queue.length">{{ queue.length }} cambios pendientes</span>
+            <span v-else>Sin cambios pendientes</span>
+            <span class="text-slate-600">{{ offlineReady ? 'Disponible para reabrir sin conexión' : 'Preparando la reapertura sin conexión…' }}</span>
+            <button v-if="retryable && !syncing && connected" class="font-semibold text-vino-800 underline" type="button" @click="synchronize">Sincronizar ahora</button>
+          </div>
           <form class="grid items-end gap-2 sm:max-w-xl sm:grid-cols-[1fr_1fr_auto]" @submit.prevent="refresh">
             <label class="min-w-0 text-sm font-semibold">Desde
               <input v-model="filters.desde" class="compras-field" type="date" :max="filters.hasta" :disabled="busy" required />
@@ -182,6 +370,13 @@ const remove = () => perform(async () => {
           </form>
           <p v-if="error" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900" role="alert">{{ error }}</p>
           <p v-if="feedback" class="rounded-lg bg-verde-50 p-3 text-sm text-verde-900" role="status">{{ feedback }}</p>
+          <p v-if="listing && !complete" class="text-sm text-amber-900" role="status">Solo se muestran las compras guardadas en este dispositivo para el período.</p>
+          <ul v-if="problems.length" class="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950" aria-label="Cambios que requieren revisión">
+            <li v-for="entry in problems" :key="entry.operationId">
+              <strong>{{ documento(entry.snapshot) }} · {{ entry.snapshot.proveedor }}.</strong> {{ entry.problem }}
+              <button class="ml-2 font-semibold underline" type="button" :disabled="busy" @click="discard(entry.id)">Descartar cambios locales</button>
+            </li>
+          </ul>
           <dl v-if="listing" class="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div v-for="metric in metrics" :key="metric.label" class="rounded-xl border border-slate-200 bg-white p-3">
               <dt class="text-sm text-slate-600">{{ metric.label }}</dt>
@@ -213,6 +408,7 @@ const remove = () => perform(async () => {
                 <td class="break-words px-3 py-3 sm:pl-6 md:pl-3">
                   <p class="font-semibold">{{ compra.proveedor }}</p>
                   <p class="text-sm text-slate-600">{{ compra.rif }}</p>
+                  <p v-if="pendingIds.has(compra.id)" class="text-sm font-medium text-amber-900">Pendiente de sincronizar</p>
                   <p class="mt-1 text-sm text-slate-600 sm:hidden">{{ documento(compra) }} · {{ fechaDeReporte(compra.fecha) }}</p>
                 </td>
                 <td class="hidden break-all px-3 py-3 sm:table-cell">
@@ -236,7 +432,7 @@ const remove = () => perform(async () => {
       </div>
 
       <AppComprasEditor v-if="modal === 'editor'" :compra="selected" :today="today" :busy="busy" :error="dialogError" @close="closeModal" @save="save" />
-      <AppComprasDialogoReporte v-if="modal === 'report'" :range="range" @close="closeModal" @expired="expired" />
+      <AppComprasDialogoReporte v-if="modal === 'report'" :range="activeRange" :consultar="preview" :can-export="canExport" @close="closeModal" />
       <AppComprasModal v-if="modal === 'delete' && selected" title="Eliminar compra" :busy="busy" @close="closeModal">
         <div class="space-y-4 px-4 py-5 sm:px-6">
           <p>¿Eliminar el documento <strong>{{ documento(selected) }}</strong> de <strong>{{ selected.proveedor }}</strong>?</p>

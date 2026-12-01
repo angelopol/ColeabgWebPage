@@ -33,14 +33,15 @@ const migrate = async () => {
     throw new Error('DB_PORT debe ser un puerto TCP válido.')
   }
 
-  const migration = await readFile(
-    new URL('../server/migrations/20261201_create_compras_iva.sql', import.meta.url), 'utf8'
-  )
+  const migrations = ['20261201_create_compras_iva', '20261201_compras_offline']
   const pool = new sql.ConnectionPool(config)
   try {
     await pool.connect()
-    await pool.request().batch(migration)
-    console.log('Migración 20261201_create_compras_iva aplicada.')
+    for (const name of migrations) {
+      const migration = await readFile(new URL(`../server/migrations/${name}.sql`, import.meta.url), 'utf8')
+      await pool.request().batch(migration)
+      console.log(`Migración ${name} aplicada.`)
+    }
   } catch (error) {
     const code = error.code || 'SQL'
     const details = error.number ? ` / ${error.number}` : ''

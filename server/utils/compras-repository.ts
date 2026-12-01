@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { dbRequest, sql } from '~/server/utils/db'
+import { dbRequest, sql, type DbRequest } from '~/server/utils/db'
 import { camposMonto, camposTexto, type Compra, type CompraDatos, type RangoCompras } from '~/utils/compras'
 
 const fields = [...camposTexto, ...camposMonto].map(({ key }) => key)
@@ -17,7 +17,7 @@ export const listCompras = async ({ desde, hasta }: RangoCompras) => {
   const request = await comprasRequest()
   request.input('desde', sql.Date, desde).input('hasta', sql.Date, hasta)
   const { recordset } = await request.query<Compra>(`
-    SELECT id, CONVERT(varchar(10), fecha, 23) AS fecha,
+    SELECT id, CONVERT(varchar(10), fecha, 23) AS fecha, CONVERT(varchar(16), revision, 2) AS revision,
       ${fields.filter((key) => key !== 'fecha').map((key) => `[${key}]`).join(', ')}
     FROM dbo.ComprasIVA
     WHERE fecha BETWEEN @desde AND @hasta
@@ -26,14 +26,18 @@ export const listCompras = async ({ desde, hasta }: RangoCompras) => {
   return recordset
 }
 
+const bindCompra = (request: DbRequest, compra?: CompraDatos) => {
+  for (const { key, max } of camposTexto) {
+    request.input(key, key === 'fecha' ? sql.Date : sql.NVarChar(max), compra?.[key] ?? null)
+  }
+  for (const { key } of camposMonto) request.input(key, sql.Decimal(15, 4), compra?.[key] ?? null)
+}
+
 export const saveCompra = async (compra: CompraDatos, id?: string) => {
   const request = await comprasRequest()
   const target = id || randomUUID()
   request.input('id', sql.UniqueIdentifier, target)
-  for (const { key, max } of camposTexto) {
-    request.input(key, key === 'fecha' ? sql.Date : sql.NVarChar(max), compra[key])
-  }
-  for (const { key } of camposMonto) request.input(key, sql.Decimal(15, 4), compra[key])
+  bindCompra(request, compra)
 
   const { recordset } = await request.query<{ id: string }>(id
     ? `UPDATE dbo.ComprasIVA SET ${fields.map((key) => `[${key}] = @${key}`).join(', ')}
@@ -50,4 +54,80 @@ export const deleteCompra = async (id: string) => {
   const { recordset } = await request.query('DELETE FROM dbo.ComprasIVA OUTPUT deleted.id WHERE id = @id')
   if (!recordset.length) throw createError({ statusCode: 404, statusMessage: 'No se encontró la compra.' })
   return { ok: true }
+}
+
+export const syncCompra = async (operation: {
+  operationId: string
+  id: string
+  kind: 'create' | 'update' | 'delete'
+  revision?: string
+  after?: string
+  compra?: CompraDatos
+}) => {
+  const request = await comprasRequest()
+  request.input('operationId', sql.UniqueIdentifier, operation.operationId)
+    .input('id', sql.UniqueIdentifier, operation.id)
+    .input('kind', sql.VarChar(6), operation.kind)
+    .input('revision', sql.VarChar(16), operation.revision || null)
+    .input('after', sql.UniqueIdentifier, operation.after || null)
+  bindCompra(request, operation.compra)
+
+  const { recordset } = await request.query<{ conflict: boolean; revision: string | null }>(`
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      DECLARE @resource nvarchar(255) = CONCAT('cab.ComprasIVA.sync:', CONVERT(varchar(36), @id));
+      DECLARE @lockResult int;
+      EXEC @lockResult = sys.sp_getapplock
+        @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;
+      IF @lockResult < 0 THROW 50003, 'No se pudo bloquear la compra para sincronizar.', 1;
+
+      IF EXISTS (SELECT 1 FROM dbo.ComprasIVASync WHERE operationId = @operationId AND compraId = @id)
+      BEGIN
+        COMMIT TRANSACTION;
+        SELECT CAST(0 AS bit) AS conflict, revision FROM dbo.ComprasIVASync WHERE operationId = @operationId;
+        RETURN;
+      END;
+
+      DECLARE @current varchar(16), @expected varchar(16) = @revision;
+      SELECT @current = CONVERT(varchar(16), revision, 2)
+      FROM dbo.ComprasIVA WITH (UPDLOCK, HOLDLOCK) WHERE id = @id;
+      IF @after IS NOT NULL
+      BEGIN
+        SET @expected = NULL;
+        SELECT @expected = revision FROM dbo.ComprasIVASync WHERE operationId = @after AND compraId = @id;
+      END;
+
+      IF (@kind = 'create' AND @current IS NOT NULL)
+         OR (@kind = 'update' AND (@current IS NULL OR @expected IS NULL OR @expected <> @current))
+         OR (@kind = 'delete' AND @current IS NOT NULL AND (@expected IS NULL OR @expected <> @current))
+      BEGIN
+        COMMIT TRANSACTION;
+        SELECT CAST(1 AS bit) AS conflict, @current AS revision;
+        RETURN;
+      END;
+
+      DECLARE @changed TABLE (revision varchar(16));
+      IF @kind = 'create'
+        INSERT INTO dbo.ComprasIVA (id, ${fields.map((key) => `[${key}]`).join(', ')})
+        OUTPUT CONVERT(varchar(16), inserted.revision, 2) INTO @changed
+        VALUES (@id, ${fields.map((key) => `@${key}`).join(', ')});
+      ELSE IF @kind = 'update'
+        UPDATE dbo.ComprasIVA SET ${fields.map((key) => `[${key}] = @${key}`).join(', ')}
+        OUTPUT CONVERT(varchar(16), inserted.revision, 2) INTO @changed WHERE id = @id;
+      ELSE
+        DELETE FROM dbo.ComprasIVA WHERE id = @id;
+
+      DECLARE @newRevision varchar(16) = (SELECT revision FROM @changed);
+      INSERT INTO dbo.ComprasIVASync (operationId, compraId, revision) VALUES (@operationId, @id, @newRevision);
+      COMMIT TRANSACTION;
+      SELECT CAST(0 AS bit) AS conflict, @newRevision AS revision;
+    END TRY
+    BEGIN CATCH
+      IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+      THROW;
+    END CATCH;
+  `)
+  return recordset[0]
 }

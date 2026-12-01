@@ -5,6 +5,6 @@ export default defineEventHandler(async (event) => {
   if (typeof body?.password !== 'string' || !body.password || body.password.length > 200) {
     throw createError({ statusCode: 400, statusMessage: 'Ingrese la contraseña.' })
   }
-  openComprasSession(event, body.password)
-  return { granted: true }
+  const expiresAt = openComprasSession(event, body.password)
+  return { granted: true, expiresAt }
 })

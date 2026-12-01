@@ -1,9 +1,11 @@
 <script setup lang="ts">
 const route = useRoute()
 
-const installManifestHref = computed(() =>
-  route.path.startsWith('/support') ? '/manifest-support.json' : '/manifest-search.json'
-)
+const installManifestHref = computed(() => {
+  if (route.path.startsWith('/compras')) return '/manifest-compras.json'
+  if (route.path.startsWith('/support')) return '/manifest-support.json'
+  return '/manifest-search.json'
+})
 
 useHead(() => ({
   link: [

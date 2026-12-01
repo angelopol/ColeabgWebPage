@@ -1,4 +1,7 @@
 import { defineNuxtConfig } from 'nuxt/config'
+import { createHash } from 'node:crypto'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-01-15',
@@ -59,6 +62,25 @@ export default defineNuxtConfig({
     routeRules: {
       '/api/**': { cors: true },
       '/api/compras/**': { cors: false }
+    }
+  },
+  hooks: {
+    async 'nitro:build:public-assets'(nitro) {
+      if (nitro.options.dev) return
+      const directory = nitro.options.output.publicDir
+      const clientDirectory = join(directory, '_nuxt')
+      const assets = (await readdir(clientDirectory, { recursive: true }))
+        .filter((file) => /\.(?:m?js|css|woff2?|json)$/.test(file))
+        .map((file) => '/_nuxt/' + file.replace(/\\/g, '/'))
+        .sort()
+      const staticFiles = [
+        '/compras-offline-db.js', '/manifest-compras.json', '/logo.png', '/favicon.png',
+        '/canchabeisbol.jpg', '/domo.jpg', '/entrada.jpg', '/piscina.jpg', '/salonestudiosjuridicos.jpg'
+      ]
+      const hash = createHash('sha256').update(assets.join('\n'))
+      for (const file of [...staticFiles, '/compras-sw.js']) hash.update(await readFile(join(directory, file)))
+      const manifest = { version: hash.digest('hex').slice(0, 16), urls: [...assets, ...staticFiles] }
+      await writeFile(join(directory, 'compras-offline-assets.js'), 'self.comprasOfflineAssets = ' + JSON.stringify(manifest) + '\n')
     }
   },
   typescript: {

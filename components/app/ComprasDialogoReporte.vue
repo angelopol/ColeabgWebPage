@@ -1,25 +1,29 @@
 <script setup lang="ts">
 import type { RangoCompras, ReporteCompras } from '~/utils/compras'
 
-const props = defineProps<{ range: RangoCompras }>()
-const emit = defineEmits<{ close: []; expired: [] }>()
+const props = defineProps<{
+  range: RangoCompras
+  canExport: boolean
+  consultar: (range: RangoCompras) => Promise<{ report: ReporteCompras; complete: boolean } | null>
+}>()
+const emit = defineEmits<{ close: [] }>()
 const filters = reactive({ ...props.range })
 const report = ref<ReporteCompras | null>(null)
 const busy = ref(false)
 const error = ref('')
+const complete = ref(false)
 
 const generar = async () => {
   busy.value = true
   report.value = null
   error.value = ''
   try {
-    report.value = await $fetch<ReporteCompras>('/api/compras/reporte', { query: { ...filters } })
-  } catch (issue) {
-    const response = issue as { statusCode?: number; data?: { message?: string; statusMessage?: string } }
-    if (response.statusCode === 401) emit('expired')
-    error.value = response.statusCode === 400 || response.statusCode === 503
-      ? response.data?.statusMessage || response.data?.message || 'No se pudo generar el reporte.'
-      : 'No se pudo generar el reporte. Intenta nuevamente.'
+    const result = await props.consultar({ ...filters })
+    if (!result) return
+    report.value = result.report
+    complete.value = result.complete
+  } catch {
+    error.value = 'No se pudo generar la vista previa. Intenta nuevamente.'
   } finally {
     busy.value = false
   }
@@ -54,12 +58,14 @@ const exportUrl = (formato: 'xlsx' | 'pdf', vista = false) => {
       <div v-if="report && actual" class="space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3" aria-live="polite">
           <p class="text-sm text-slate-600">{{ report.compras.length }} {{ report.compras.length === 1 ? 'compra' : 'compras' }} en el período</p>
-          <div class="flex flex-wrap gap-2">
+          <div v-if="canExport && complete" class="flex flex-wrap gap-2">
             <a class="compras-action" :href="exportUrl('pdf', true)" target="_blank" rel="noopener">Abrir PDF</a>
             <a class="compras-action" :href="exportUrl('pdf')" download>Descargar PDF</a>
             <a class="compras-action compras-action-primary" :href="exportUrl('xlsx')" download>Descargar Excel</a>
           </div>
         </div>
+        <p v-if="!complete" class="text-sm text-amber-900">La vista previa incluye únicamente las compras disponibles en este dispositivo.</p>
+        <p v-if="!canExport" class="text-sm text-slate-600">El PDF y el Excel estarán disponibles cuando haya conexión y termine la sincronización.</p>
         <AppComprasReporte :report="report" />
       </div>
     </div>

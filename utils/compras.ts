@@ -35,7 +35,7 @@ export type CompraDatos = Record<(typeof camposTexto)[number]['key'], string>
   & Record<(typeof camposMonto)[number]['key'], number>
 export type BasesCompra = Pick<CompraDatos, 'exento' | 'baseGeneral' | 'baseReducida' | 'baseAdicional'>
 export type TasasCompra = { general: number; reducida: number; adicional: number; retencion: number }
-export type Compra = CompraDatos & { id: string }
+export type Compra = CompraDatos & { id: string; revision?: string }
 export type RangoCompras = { desde: string; hasta: string }
 export type ReporteCompras = RangoCompras & {
   compras: Compra[]
@@ -43,6 +43,20 @@ export type ReporteCompras = RangoCompras & {
   entidad: { nombre: string; rif: string; direccion: string }
   emitido: string
 }
+
+export const construirReporteCompras = (rango: RangoCompras, compras: Compra[]): ReporteCompras => ({
+  ...rango,
+  compras,
+  totales: Object.fromEntries(camposMonto.map(({ key }) => [
+    key, Number(compras.reduce((sum, compra) => sum + BigInt(Math.round(compra[key] * 10000)), BigInt(0))) / 10000
+  ])) as ReporteCompras['totales'],
+  emitido: fechaLocalCompras(),
+  entidad: {
+    nombre: 'COLEGIO DE ABOGADOS DEL ESTADO CARABOBO',
+    rif: 'J-07534479-0',
+    direccion: 'Autopista Valencia Pto. Cabello - Las Clavellinas'
+  }
+})
 
 export const alicuotasCompra = [
   { tasa: 'general', base: 'baseGeneral', iva: 'ivaGeneral', label: 'General' },

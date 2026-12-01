@@ -81,6 +81,13 @@ Aplicacion Nuxt 3 que reemplaza el sitio PHP legacy con:
   las bases y los porcentajes indicados. Use el modo manual para ajustar los
   montos a un documento. El panel «Generar reporte» contiene la vista previa
   y las descargas del período seleccionado.
+- Después del primer acceso con conexión, el módulo puede reabrirse desde la
+  caché del navegador mientras siga vigente el acceso de contabilidad. Los
+  períodos consultados y los cambios pendientes se conservan en IndexedDB.
+  La app reintenta los envíos al recuperar conexión, y el service worker
+  puede hacerlo con la app cerrada si el navegador ofrece Background Sync.
+  Las exportaciones oficiales de PDF y Excel requieren conexión y que la
+  cola esté sincronizada.
 
 ## Variables de entorno
 

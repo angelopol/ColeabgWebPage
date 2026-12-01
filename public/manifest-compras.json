@@ -1,0 +1,14 @@
+{
+  "id": "/app-compras",
+  "name": "Colegio de Abogados - Compras",
+  "short_name": "Compras",
+  "start_url": "/compras",
+  "scope": "/compras",
+  "display": "standalone",
+  "lang": "es-VE",
+  "background_color": "#4d1a33",
+  "theme_color": "#5f213e",
+  "icons": [
+    { "src": "/logo.png", "type": "image/png", "sizes": "400x400" }
+  ]
+}
