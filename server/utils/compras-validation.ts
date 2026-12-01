@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  alicuotasCompra, calcularCompra, camposMonto, camposTexto, conceptos, montoMaximoCompra,
+  alicuotasCompra, calcularCompra, camposMonto, camposTexto, conceptos, montoMaximoCompra, tasasInicialesCompra,
   type CompraDatos, type RangoCompras
 } from '~/utils/compras'
 
@@ -19,22 +19,29 @@ const monto = z.number().finite().min(-montoMaximoCompra).max(montoMaximoCompra)
 const tasa = z.number().finite().min(0).max(100).refine((value: number) =>
   Number(value.toFixed(4)) === value
 )
+const base = monto.refine((value: number) => value >= 0).default(0)
 const automatico = z.object({
-  exento: monto.refine((value: number) => value >= 0),
-  baseGeneral: monto.refine((value: number) => value >= 0),
-  baseReducida: monto.refine((value: number) => value >= 0),
-  baseAdicional: monto.refine((value: number) => value >= 0),
+  exento: base,
+  baseGeneral: base,
+  baseReducida: base,
+  baseAdicional: base,
   concepto: z.enum(['FC', 'ND', 'NC']),
-  calculo: z.object({ general: tasa, reducida: tasa, adicional: tasa, retencion: tasa })
+  calculo: z.object({
+    general: tasa.default(tasasInicialesCompra.general),
+    reducida: tasa.default(tasasInicialesCompra.reducida),
+    adicional: tasa.default(tasasInicialesCompra.adicional),
+    retencion: tasa.default(tasasInicialesCompra.retencion)
+  })
 }).refine(({ calculo, ...bases }) =>
   alicuotasCompra.every(({ tasa, base }) => !bases[base] || calculo[tasa] > 0)
 )
 
 const compraSchema = z.object({
-  ...Object.fromEntries(camposTexto.map((campo) => [
-    campo.key, z.string().trim().min('required' in campo ? 1 : 0).max(campo.max)
-  ])),
-  ...Object.fromEntries(camposMonto.map(({ key }) => [key, monto])),
+  ...Object.fromEntries(camposTexto.map((campo) => {
+    const texto = z.string().trim().max(campo.max)
+    return [campo.key, 'required' in campo ? texto.min(1) : texto.default('')]
+  })),
+  ...Object.fromEntries(camposMonto.map(({ key }) => [key, key === 'total' ? monto : monto.default(0)])),
   fecha,
   concepto: z.enum(conceptos.map(({ key }) => key) as ['FC', 'ND', 'NC'])
 }).refine((compra: CompraDatos) => compra.concepto === 'FC' ? compra.factura : compra.nota)

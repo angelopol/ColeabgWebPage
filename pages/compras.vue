@@ -4,6 +4,7 @@ import {
   type Compra, type CompraDatos, type ReporteCompras, type TasasCompra
 } from '~/utils/compras'
 
+definePageMeta({ fullWidth: true })
 useHead({ title: 'Libro de compras | Colegio de Abogados', meta: [{ name: 'robots', content: 'noindex' }] })
 
 const today = fechaLocalCompras()
@@ -147,7 +148,7 @@ const remove = () => perform(async () => {
 </script>
 
 <template>
-  <section class="space-y-5">
+  <section class="w-full space-y-5" :class="{ 'mx-auto max-w-[76rem]': !granted }">
     <p v-if="checking" class="panel" role="status">Verificando acceso…</p>
     <form v-else-if="!granted" class="max-w-md space-y-4 rounded-2xl bg-white p-5 text-slate-900 shadow-panel sm:p-6" @submit.prevent="login">
       <h1 class="text-2xl text-vino-900">Acceso de contabilidad</h1>

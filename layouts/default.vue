@@ -14,7 +14,11 @@ const isHome = computed(() => route.path === '/')
 
     <main
       :key="route.path"
-      :class="isHome ? 'relative z-20 w-full p-0' : 'relative z-20 mx-auto w-full max-w-7xl px-4 py-8 md:px-8 md:py-10'"
+      class="relative z-20 w-full"
+      :class="[
+        isHome ? 'p-0' : 'mx-auto px-4 py-8 md:px-8 md:py-10',
+        !isHome && !route.meta.fullWidth && 'max-w-7xl'
+      ]"
     >
       <slot />
     </main>

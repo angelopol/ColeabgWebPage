@@ -20,6 +20,16 @@ const blank = {
 const form = reactive<CompraDatos>(props.compra ? { ...props.compra } : blank)
 const manual = ref(Boolean(props.compra))
 const tasas = reactive({ ...tasasInicialesCompra })
+const montosPrincipales = camposMonto.filter(({ key }) => ['baseGeneral', 'ivaGeneral', 'total'].includes(key))
+const montosOpcionales = camposMonto.filter((campo) => !montosPrincipales.some(({ key }) => key === campo.key))
+const gruposMontos = [
+  { opcional: false, montos: montosPrincipales, alicuotas: alicuotasCompra.slice(0, 1) },
+  { opcional: true, montos: montosOpcionales, alicuotas: alicuotasCompra.slice(1) }
+]
+const abreOpcionales = Boolean(props.compra?.comprobante || montosOpcionales.some(({ key }) => form[key]))
+const mostrarCampoInvalido = (event: Event) => {
+  if (event.currentTarget instanceof HTMLDetailsElement) event.currentTarget.open = true
+}
 const documento = [
   { key: 'factura', label: 'N.º de factura' },
   { key: 'nota', label: 'N.º de nota' },
@@ -113,50 +123,67 @@ const save = () => {
           </div>
           <p v-if="manual" class="text-sm text-slate-600">Modo manual. Ingresa los importes tal como deben figurar en el libro.</p>
           <p v-else-if="form.concepto === 'NC'" class="text-sm text-slate-600">Ingresa las bases en positivo. La nota de crédito se guardará con importes negativos.</p>
-          <div v-if="manual" class="grid gap-3 sm:grid-cols-3">
-            <label v-for="campo in camposMonto" :key="campo.key" class="text-sm font-medium">
-              {{ campo.label }}
-              <input v-model.number="form[campo.key]" class="compras-field" type="number" inputmode="decimal" :min="-montoMaximoCompra" :max="montoMaximoCompra" step="0.0001" />
-            </label>
-          </div>
-          <template v-else>
-            <div class="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-              <label class="grid grid-cols-2 items-center gap-2 text-sm font-medium sm:grid-cols-4">
-                Compras exentas
-                <input v-model.number="form.exento" class="compras-field !mt-0" type="number" inputmode="decimal" min="0" :max="montoMaximoCompra" step="0.0001" />
-              </label>
-              <div v-for="item in alicuotasCompra" :key="item.base" class="grid grid-cols-2 gap-x-2 gap-y-1 border-t border-slate-200 pt-2 sm:grid-cols-4">
-                <span class="col-span-2 self-center text-sm font-semibold sm:col-span-1">{{ item.label }}</span>
-                <label class="text-sm text-slate-700">Base imponible
-                  <input v-model.number="form[item.base]" :aria-label="`Base ${item.label.toLowerCase()}`" class="compras-field" type="number" inputmode="decimal" min="0" :max="montoMaximoCompra" step="0.0001" />
+          <component
+            :is="grupo.opcional ? 'details' : 'div'"
+            v-for="grupo in gruposMontos" :key="String(grupo.opcional)"
+            :open="grupo.opcional && abreOpcionales ? true : undefined"
+            class="rounded-xl border border-slate-200 bg-slate-50"
+            @invalid.capture="mostrarCampoInvalido"
+          >
+            <summary v-if="grupo.opcional" class="cursor-pointer px-3 py-3 text-sm font-semibold text-slate-900">
+              Importes opcionales
+              <span class="mt-1 block text-sm font-normal text-slate-600">Compras exentas, alícuotas reducida y adicional, y retención de IVA</span>
+            </summary>
+            <div class="space-y-3 p-3" :class="{ 'border-t border-slate-200': grupo.opcional }">
+              <div v-if="manual" class="grid gap-3 sm:grid-cols-3">
+                <label v-for="campo in grupo.montos" :key="campo.key" class="text-sm font-medium">
+                  {{ campo.label }}
+                  <input v-model.number="form[campo.key]" class="compras-field" type="number" inputmode="decimal" :min="-montoMaximoCompra" :max="montoMaximoCompra" step="0.0001" />
                 </label>
-                <label class="text-sm text-slate-700">IVA %
-                  <input
-                    v-model.number="tasas[item.tasa]" :aria-label="`IVA ${item.label.toLowerCase()} (%)`" class="compras-field"
-                    type="number" inputmode="decimal" :min="form[item.base] > 0 ? 0.0001 : 0" max="100" step="0.0001"
-                    :required="form[item.base] > 0"
-                  />
+              </div>
+              <template v-else>
+                <label v-if="grupo.opcional" class="grid grid-cols-2 items-center gap-2 text-sm font-medium sm:grid-cols-4">
+                  Compras exentas
+                  <input v-model.number="form.exento" class="compras-field !mt-0" type="number" inputmode="decimal" min="0" :max="montoMaximoCompra" step="0.0001" />
                 </label>
-                <div class="col-span-2 flex justify-between gap-2 text-sm text-slate-700 sm:col-span-1 sm:flex-col sm:justify-start">
-                  <span>IVA calculado</span>
-                  <span class="font-semibold tabular-nums sm:mt-2">{{ montoDeReporte(calculado[item.iva]) }}</span>
+                <div
+                  v-for="item in grupo.alicuotas" :key="item.base"
+                  class="grid grid-cols-2 gap-x-2 gap-y-1 sm:grid-cols-4"
+                  :class="{ 'border-t border-slate-200 pt-3': grupo.opcional }"
+                >
+                  <span class="col-span-2 self-center text-sm font-semibold sm:col-span-1">{{ item.label }}</span>
+                  <label class="text-sm text-slate-700">Base imponible
+                    <input v-model.number="form[item.base]" :aria-label="`Base ${item.label.toLowerCase()}`" class="compras-field" type="number" inputmode="decimal" min="0" :max="montoMaximoCompra" step="0.0001" />
+                  </label>
+                  <label class="text-sm text-slate-700">IVA %
+                    <input
+                      v-model.number="tasas[item.tasa]" :aria-label="`IVA ${item.label.toLowerCase()} (%)`" class="compras-field"
+                      type="number" inputmode="decimal" :min="form[item.base] > 0 ? 0.0001 : 0" max="100" step="0.0001"
+                      :required="form[item.base] > 0"
+                    />
+                  </label>
+                  <div class="col-span-2 flex justify-between gap-2 text-sm text-slate-700 sm:col-span-1 sm:flex-col sm:justify-start">
+                    <span>IVA calculado</span>
+                    <span class="font-semibold tabular-nums sm:mt-2">{{ montoDeReporte(calculado[item.iva]) }}</span>
+                  </div>
                 </div>
+              </template>
+              <div v-if="grupo.opcional" class="grid gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2">
+                <label v-if="!manual" class="text-sm font-medium">Retención de IVA (%)
+                  <input v-model.number="tasas.retencion" class="compras-field" type="number" inputmode="decimal" min="0" max="100" step="0.0001" />
+                </label>
+                <label class="text-sm font-medium">N.º de comprobante de retención
+                  <input v-model="form.comprobante" class="compras-field" type="text" maxlength="60" />
+                </label>
               </div>
             </div>
-            <label class="block max-w-56 text-sm font-medium">Retención de IVA (%)
-              <input v-model.number="tasas.retencion" class="compras-field" type="number" inputmode="decimal" min="0" max="100" step="0.0001" />
-              <span class="mt-1 block text-sm font-normal text-slate-600">Ingresa 0 si no aplica.</span>
-            </label>
-          </template>
-          <label class="block max-w-80 text-sm font-medium">N.º de comprobante de retención
-            <input v-model="form.comprobante" class="compras-field" type="text" maxlength="60" />
-          </label>
+          </component>
         </section>
-        <dl class="grid grid-cols-2 gap-3 rounded-xl bg-verde-50 p-4 text-verde-900 sm:grid-cols-4" aria-live="polite">
+        <dl class="grid grid-cols-2 gap-3 rounded-xl bg-verde-50 p-4 text-verde-900" :class="{ 'sm:grid-cols-4': retenido }" aria-live="polite">
           <div><dt class="text-sm">IVA total</dt><dd class="text-lg font-semibold tabular-nums">{{ montoDeReporte(iva) }}</dd></div>
-          <div><dt class="text-sm">IVA retenido</dt><dd class="text-lg font-semibold tabular-nums">{{ montoDeReporte(retenido) }}</dd></div>
+          <div v-if="retenido"><dt class="text-sm">IVA retenido</dt><dd class="text-lg font-semibold tabular-nums">{{ montoDeReporte(retenido) }}</dd></div>
           <div><dt class="text-sm">Total con IVA</dt><dd class="text-lg font-bold tabular-nums">{{ montoDeReporte(total) }}</dd></div>
-          <div><dt class="text-sm">Total menos retención</dt><dd class="text-lg font-semibold tabular-nums">{{ montoDeReporte(total - retenido) }}</dd></div>
+          <div v-if="retenido"><dt class="text-sm">Total menos retención</dt><dd class="text-lg font-semibold tabular-nums">{{ montoDeReporte(total - retenido) }}</dd></div>
         </dl>
         <p v-if="error" class="rounded-lg bg-red-50 p-3 text-sm text-red-900" role="alert">{{ error }}</p>
       </fieldset>
