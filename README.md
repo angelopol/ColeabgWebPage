@@ -64,6 +64,23 @@ Aplicacion Nuxt 3 que reemplaza el sitio PHP legacy con:
 ### Soporte
 - `POST /api/contact`
 
+### Libro de compras
+
+- `/compras` abre el panel de contabilidad. Configure `NUXT_COMPRAS_PASSWORD`
+  en el archivo local `.env` o en las variables de ejecución del servidor.
+  El módulo necesita un `NUXT_SESSION_SECRET` propio.
+- Vercel ejecuta la migración de `dbo.ComprasIVA` después de compilar y antes de
+  publicar en Production. Mantenga habilitadas las variables de sistema de
+  Vercel para que el comando pueda leer `VERCEL_ENV`. Si falla la migración,
+  falla el despliegue. La cuenta de SQL Server configurada en Production
+  necesita permisos para crear la tabla y su índice la primera vez.
+- Para preparar una base local o de pruebas, ejecute `npm run migrate:compras`
+  con las variables de conexión de esa base. Las compilaciones de Preview
+  omiten la migración automática.
+- «Ver ejemplo de Banadora» permite consultar y descargar las 12 facturas de
+  la primera quincena de octubre de 2026. Los registros de ejemplo se sirven
+  desde el archivo de referencia incluido en el módulo y están separados de SQL Server.
+
 ## Variables de entorno
 
 Copiar `.env.example` y completar valores reales:

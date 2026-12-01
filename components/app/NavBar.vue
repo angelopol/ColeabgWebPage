@@ -21,7 +21,7 @@ const links = computed(() => {
   ]
 
   if (user.value.role === 'admin') {
-    base.push({ to: '/admin', label: 'Admin' })
+    base.push({ to: '/admin', label: 'Admin' }, { to: '/compras', label: 'Compras' })
   }
 
   return base

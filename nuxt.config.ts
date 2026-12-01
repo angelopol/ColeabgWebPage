@@ -47,6 +47,7 @@ export default defineNuxtConfig({
     dbName: process.env.DB_NAME || '',
     solvenciaPassword: process.env.SOLVENCIA_PSSWD || '',
     soportePassword: process.env.SOPORTE_PSSWD || '',
+    comprasPassword: '',
     dbEncrypt: (process.env.DB_ENCRYPT || 'false') === 'true',
     dbTrustServerCertificate:
       (process.env.DB_TRUST_SERVER_CERTIFICATE || 'true') === 'true',
@@ -56,7 +57,8 @@ export default defineNuxtConfig({
   },
   nitro: {
     routeRules: {
-      '/api/**': { cors: true }
+      '/api/**': { cors: true },
+      '/api/compras/**': { cors: false }
     }
   },
   typescript: {

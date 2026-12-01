@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "nuxt dev",
     "build": "nuxt build",
+    "migrate:compras": "node --env-file-if-exists=.env scripts/migrate-compras.mjs",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
     "@nuxtjs/tailwindcss": "^6.13.2",
+    "archiver": "^7.0.1",
     "bcryptjs": "^2.4.3",
     "mssql": "^11.0.1",
     "nodemailer": "^6.9.16",
