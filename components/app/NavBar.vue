@@ -29,7 +29,7 @@ const links = computed(() => {
 </script>
 
 <template>
-  <header class="sticky top-0 z-30 border-b border-vino-200/30 bg-vino-950/75 backdrop-blur-xl">
+  <header class="sticky top-0 z-30 border-b border-vino-200/30 bg-vino-900/95 backdrop-blur-xl">
     <div class="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 md:px-8">
       <NuxtLink to="/" class="flex items-center gap-2">
         <span class="rounded-lg bg-vino-500 px-2 py-1 text-sm font-semibold text-white">CAB</span>

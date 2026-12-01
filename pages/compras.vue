@@ -114,11 +114,6 @@ const login = async () => {
   if (granted.value) await refresh()
 }
 
-const logout = () => perform(async () => {
-  await $fetch('/api/compras/acceso', { method: 'DELETE' })
-  resetSession()
-}, 'No se pudo cerrar el acceso.', true)
-
 const openEditor = (compra: Compra | null = null) => {
   selected.value = compra
   dialogError.value = ''
@@ -153,16 +148,9 @@ const remove = () => perform(async () => {
 
 <template>
   <section class="space-y-5">
-    <header class="flex flex-wrap items-end justify-between gap-3">
-      <h1 class="text-4xl text-white md:text-5xl">Libro de compras</h1>
-      <button v-if="granted" class="btn-secondary min-h-11 disabled:opacity-50" type="button" :disabled="busy" @click="logout">
-        Cerrar acceso
-      </button>
-    </header>
-
     <p v-if="checking" class="panel" role="status">Verificando acceso…</p>
     <form v-else-if="!granted" class="max-w-md space-y-4 rounded-2xl bg-white p-5 text-slate-900 shadow-panel sm:p-6" @submit.prevent="login">
-      <h2 class="text-2xl text-vino-900">Acceso de contabilidad</h2>
+      <h1 class="text-2xl text-vino-900">Acceso de contabilidad</h1>
       <label class="block text-sm font-semibold">
         Contraseña
         <input v-model="password" class="compras-field" type="password" autocomplete="current-password" maxlength="200" required />
@@ -174,7 +162,7 @@ const remove = () => perform(async () => {
     <template v-else>
       <div class="overflow-hidden rounded-2xl bg-white text-slate-900 shadow-panel">
         <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-4 py-5 sm:px-6">
-          <h2 class="text-2xl font-semibold text-vino-900">Compras del Colegio</h2>
+          <h1 class="text-2xl font-semibold text-vino-900">Compras del Colegio</h1>
           <div class="flex flex-wrap gap-2">
             <button class="compras-action" type="button" :disabled="busy" @click="modal = 'report'">Generar reporte</button>
             <button class="compras-action compras-action-primary" type="button" :disabled="busy" @click="openEditor()">Registrar compra</button>
