@@ -31,6 +31,7 @@ const activeRange = ref<RangoCompras>({ ...monthRange })
 const complete = ref(false)
 const connected = ref(true)
 const offlineReady = ref(false)
+const storageAvailable = ref(false)
 const syncing = ref(false)
 let store: Awaited<ReturnType<typeof abrirAlmacenCompras>>
 type Queue = Awaited<ReturnType<typeof store.read>>['queue']
@@ -114,7 +115,7 @@ const perform = async (action: () => Promise<void>, fallback: string, accessActi
 }
 
 const loadLocal = async () => {
-  if (!granted.value) return
+  if (!granted.value || !store) return
   if (!(Number(await store.session()) > Date.now())) {
     expired()
     return
@@ -135,8 +136,21 @@ const loadRemote = async (range: RangoCompras) => {
   }
   let status: number
   try {
-    status = await store.refresh(range)
-  } catch {
+    if (store) status = await store.refresh(range)
+    else {
+      const [report, catalog] = await Promise.all([
+        $fetch<ReporteCompras>('/api/compras/reporte', { query: range, retry: 0, timeout: 10000 }),
+        $fetch<ProveedorCompra[]>('/api/compras/proveedores', { retry: 0, timeout: 10000 })
+      ])
+      if (activeRange.value.desde === range.desde && activeRange.value.hasta === range.hasta) {
+        listing.value = report
+        suppliers.value = Array.isArray(catalog) ? catalog : []
+        complete.value = true
+      }
+      status = 200
+    }
+  } catch (issue) {
+    if ((issue as { statusCode?: number }).statusCode === 401) expired()
     connected.value = false
     return
   }
@@ -162,7 +176,7 @@ const registerRetry = async () => {
   }
 }
 const synchronize = async () => {
-  if (!granted.value || syncing.value || !navigator.onLine) return
+  if (!granted.value || !store || syncing.value || !navigator.onLine) return
   syncing.value = true
   try {
     const result = await store.synchronize()
@@ -208,10 +222,15 @@ onMounted(async () => {
   mounted = true
   connected.value = navigator.onLine
   await perform(async () => {
-    store = await abrirAlmacenCompras()
+    try {
+      store = await abrirAlmacenCompras()
+      storageAvailable.value = true
+    } catch {
+      storageAvailable.value = false
+    }
     Object.assign(filters, leerPeriodoCompras() || monthRange)
     activeRange.value = { ...filters }
-    if (typeof BroadcastChannel !== 'undefined') {
+    if (store && typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel(store.name)
       channel.onmessage = changed
     }
@@ -228,19 +247,22 @@ onMounted(async () => {
         const status = await $fetch<{ granted: boolean; expiresAt: number | null }>('/api/compras/acceso', {
           retry: 0, timeout: 5000
         })
-        await store.setSession(status.granted ? status.expiresAt : null)
+        connected.value = true
+        if (store) await store.setSession(status.granted ? status.expiresAt : null)
+        granted.value = status.granted
       } catch (issue) {
-        if ((issue as { statusCode?: number }).statusCode === 401) await store.setSession(null)
+        if ((issue as { statusCode?: number }).statusCode === 401 && store) await store.setSession(null)
         connected.value = false
       }
     }
-    granted.value = Number(await store.session()) > Date.now()
+    if (store && !granted.value) granted.value = Number(await store.session()) > Date.now()
     if (!granted.value && !connected.value) error.value = 'Conéctate a internet para iniciar o renovar el acceso en este dispositivo.'
   }, 'No se pudo abrir el almacenamiento de compras en este navegador.', true)
   checking.value = false
   if (granted.value) {
     await loadLocal()
-    online()
+    if (store) online()
+    else await loadRemote(activeRange.value)
   }
 })
 
@@ -255,16 +277,16 @@ onBeforeUnmount(() => {
 
 const login = async () => {
   await perform(async () => {
-    if (!store) store = await abrirAlmacenCompras()
     const response = await $fetch<{ expiresAt: number }>('/api/compras/acceso', {
       method: 'POST', body: { password: password.value }, timeout: 5000
     })
-    await store.setSession(response.expiresAt)
+    if (store) await store.setSession(response.expiresAt)
     connected.value = true
     password.value = ''
     granted.value = true
     await loadLocal()
-    online()
+    if (store) online()
+    else await loadRemote(activeRange.value)
   }, 'No se pudo verificar el acceso. Comprueba tu conexión y vuelve a intentar.', true)
 }
 
@@ -276,7 +298,8 @@ const openEditor = (compra: Compra | null = null) => {
 
 const save = (record: CompraEntrada) =>
   perform(async () => {
-    if (!(Number(await store.session()) > Date.now())) return expired()
+    if (store && !(Number(await store.session()) > Date.now())) return expired()
+    if (!store && !connected.value) throw new Error('Sin conexión no se puede guardar en este navegador. Conéctate e intenta de nuevo.')
     const previous = selected.value
     const id = previous?.id || crypto.randomUUID()
     const { calculo, ...values } = record
@@ -288,33 +311,48 @@ const save = (record: CompraEntrada) =>
       dialogError.value = 'El total o alguno de los importes supera el máximo permitido.'
       return
     }
-    await store.enqueue({ id, kind: previous ? 'update' : 'create', revision: previous?.revision, compra: record, snapshot })
+    if (store) {
+      await store.enqueue({ id, kind: previous ? 'update' : 'create', revision: previous?.revision, compra: record, snapshot })
+    } else {
+      await $fetch(previous ? `/api/compras/registros/${id}` : '/api/compras/registros', {
+        method: previous ? 'PUT' : 'POST', body: record, retry: 0, timeout: 10000
+      })
+    }
     closeModal()
-    feedback.value = previous ? 'Cambios guardados en este dispositivo.' : 'Compra guardada en este dispositivo.'
+    feedback.value = store
+      ? previous ? 'Cambios guardados en este dispositivo.' : 'Compra guardada en este dispositivo.'
+      : previous ? 'Cambios guardados.' : 'Compra registrada.'
     const { desde, hasta } = activeRange.value
     filters.desde = record.fechaOperacion < desde ? record.fechaOperacion : desde
     filters.hasta = record.fechaOperacion > hasta ? record.fechaOperacion : hasta
     activeRange.value = { ...filters }
     guardarPeriodoCompras(activeRange.value)
     search.value = ''
-    await loadLocal()
-    void registerRetry()
-    online()
+    if (store) {
+      await loadLocal()
+      void registerRetry()
+      online()
+    } else await loadRemote(activeRange.value)
   }, 'No se pudo guardar la compra en este dispositivo.')
 
 const remove = () => perform(async () => {
-  if (!(Number(await store.session()) > Date.now())) return expired()
+  if (store && !(Number(await store.session()) > Date.now())) return expired()
+  if (!store && !connected.value) throw new Error('Sin conexión no se puede eliminar en este navegador. Conéctate e intenta de nuevo.')
   if (!selected.value) return
   const snapshot = { ...selected.value }
-  await store.enqueue({ id: snapshot.id, kind: 'delete', revision: snapshot.revision, snapshot })
+  if (store) await store.enqueue({ id: snapshot.id, kind: 'delete', revision: snapshot.revision, snapshot })
+  else await $fetch(`/api/compras/registros/${snapshot.id}`, { method: 'DELETE', retry: 0, timeout: 10000 })
   closeModal()
-  feedback.value = 'Eliminación guardada en este dispositivo.'
-  await loadLocal()
-  void registerRetry()
-  online()
+  feedback.value = store ? 'Eliminación guardada en este dispositivo.' : 'Compra eliminada.'
+  if (store) {
+    await loadLocal()
+    void registerRetry()
+    online()
+  } else await loadRemote(activeRange.value)
 }, 'No se pudo guardar la eliminación en este dispositivo.')
 
 const discard = (id: string) => perform(async () => {
+  if (!store) return
   if (!window.confirm('¿Descartar los cambios pendientes de esta compra en este dispositivo?')) return
   await store.discard(id)
   await loadLocal()
@@ -322,6 +360,20 @@ const discard = (id: string) => perform(async () => {
 }, 'No se pudieron descartar los cambios pendientes.')
 
 const preview = async (range: RangoCompras) => {
+  if (!granted.value) return null
+  if (!store) {
+    if (!connected.value) return null
+    try {
+      const report = await $fetch<ReporteCompras>('/api/compras/reporte', {
+        query: range, retry: 0, timeout: 10000
+      })
+      return { report, complete: true }
+    } catch (issue) {
+      if ((issue as { statusCode?: number }).statusCode === 401) expired()
+      connected.value = false
+      return null
+    }
+  }
   if (connected.value) await loadRemote(range)
   if (!granted.value) return null
   const data = await store.read(range)
@@ -359,7 +411,8 @@ const preview = async (range: RangoCompras) => {
             <span v-else-if="queue.length === 1">1 cambio pendiente</span>
             <span v-else-if="queue.length">{{ queue.length }} cambios pendientes</span>
             <span v-else>Sin cambios pendientes</span>
-            <span class="text-slate-600">{{ offlineReady ? 'Disponible para reabrir sin conexión' : 'Preparando la reapertura sin conexión…' }}</span>
+            <span v-if="!storageAvailable" class="text-amber-900">Este navegador requiere conexión para guardar compras.</span>
+            <span v-else class="text-slate-600">{{ offlineReady ? 'Disponible para reabrir sin conexión' : 'Preparando la reapertura sin conexión…' }}</span>
             <button v-if="retryable && !syncing && connected" class="font-semibold text-vino-800 underline" type="button" @click="synchronize">Sincronizar ahora</button>
           </div>
           <form class="grid items-end gap-2 sm:max-w-xl sm:grid-cols-[1fr_1fr_auto]" @submit.prevent="refresh">

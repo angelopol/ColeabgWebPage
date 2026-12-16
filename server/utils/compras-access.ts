@@ -26,10 +26,10 @@ const sessionSignature = (expires: string, config: { password: string; secret: s
 export const openComprasSession = (event: H3Event, password: string) => {
   const config = credentials(event)
   if (!config) {
-    throw createError({ statusCode: 503, statusMessage: 'El acceso al libro de compras no está configurado.' })
+    throw createError({ statusCode: 503, message: 'El acceso al libro de compras no está configurado.' })
   }
   if (!timingSafeEqual(sign(password, config.secret), sign(config.password, config.secret))) {
-    throw createError({ statusCode: 401, statusMessage: 'Contraseña incorrecta.' })
+    throw createError({ statusCode: 401, message: 'Contraseña incorrecta.' })
   }
 
   const expires = String(Math.floor(Date.now() / 1000) + maxAge)
@@ -56,7 +56,7 @@ export const comprasAccessExpiration = (event: H3Event) => {
 
 export const requireComprasAccess = (event: H3Event) => {
   if (!comprasAccessExpiration(event)) {
-    throw createError({ statusCode: 401, statusMessage: 'Ingrese la contraseña del libro de compras.' })
+    throw createError({ statusCode: 401, message: 'Ingrese la contraseña del libro de compras.' })
   }
 }
 
