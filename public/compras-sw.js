@@ -1,4 +1,4 @@
-importScripts('/compras-offline-assets.js?v=2', '/compras-offline-db.js?v=2')
+importScripts('/compras-offline-assets.js?v=3', '/compras-offline-db.js?v=3')
 
 const cachePrefix = 'cab-compras-shell-'
 const cacheName = cachePrefix + self.comprasOfflineAssets.version
@@ -28,7 +28,7 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate' && [page, page + '/'].includes(url.pathname)) {
     event.respondWith((async () => {
       try {
-        const response = await fetch(request, { signal: AbortSignal.timeout(4000) })
+        const response = await fetch(request, { cache: 'no-store', signal: AbortSignal.timeout(4000) })
         if (response.ok || response.status < 500) return response
       } catch {}
       const cache = await caches.open(cacheName)
@@ -36,10 +36,11 @@ self.addEventListener('fetch', (event) => {
     })())
     return
   }
-  if (self.comprasOfflineAssets.urls.includes(url.pathname)) {
+  const asset = url.pathname + url.search
+  if (self.comprasOfflineAssets.urls.includes(asset)) {
     event.respondWith((async () => {
       const cache = await caches.open(cacheName)
-      return await cache.match(url.pathname) || fetch(request)
+      return await cache.match(asset) || fetch(request)
     })())
   }
 })

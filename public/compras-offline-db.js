@@ -11,6 +11,12 @@
   const database = () => {
     connection ??= new Promise((resolve, reject) => {
       const open = indexedDB.open(name, 2)
+      let blocked = false
+      open.onblocked = () => {
+        blocked = true
+        connection = undefined
+        reject(new Error('Otra pestaña está usando una versión anterior del libro de compras.'))
+      }
       open.onupgradeneeded = (event) => {
         const db = open.result
         if (event.oldVersion === 0) {
@@ -19,10 +25,14 @@
           db.createObjectStore('meta')
           db.createObjectStore('periods', { keyPath: ['desde', 'hasta'] })
         }
+        if (!db.objectStoreNames.contains('suppliers')) db.createObjectStore('suppliers', { keyPath: 'key' })
       }
-      if (!db.objectStoreNames.contains('suppliers')) db.createObjectStore('suppliers', { keyPath: 'key' })
       open.onsuccess = () => {
         const db = open.result
+        if (blocked) {
+          db.close()
+          return
+        }
         db.onversionchange = () => { db.close(); connection = undefined }
         resolve(db)
       }

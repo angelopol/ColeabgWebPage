@@ -25,9 +25,11 @@ type AlmacenCompras = {
 }
 
 export const abrirAlmacenCompras = async () => {
-  const moduleUrl = '/compras-offline-db.js'
+  const moduleUrl = '/compras-offline-db.js?v=3'
   await import(/* @vite-ignore */ moduleUrl)
-  return (globalThis as unknown as { comprasOffline: AlmacenCompras }).comprasOffline
+  const almacen = (globalThis as unknown as { comprasOffline: AlmacenCompras }).comprasOffline
+  await almacen.session()
+  return almacen
 }
 
 export const guardarPeriodoCompras = (range: RangoCompras) => {

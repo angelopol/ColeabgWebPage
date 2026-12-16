@@ -79,7 +79,8 @@ export default defineNuxtConfig({
       ]
       const hash = createHash('sha256').update(assets.join('\n'))
       for (const file of [...staticFiles, '/compras-sw.js']) hash.update(await readFile(join(directory, file)))
-      const manifest = { version: hash.digest('hex').slice(0, 16), urls: [...assets, ...staticFiles] }
+      const urls = [...assets, ...staticFiles.map((file) => file === '/compras-offline-db.js' ? file + '?v=3' : file)]
+      const manifest = { version: hash.digest('hex').slice(0, 16), urls }
       await writeFile(join(directory, 'compras-offline-assets.js'), 'self.comprasOfflineAssets = ' + JSON.stringify(manifest) + '\n')
     }
   },

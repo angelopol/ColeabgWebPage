@@ -33,8 +33,9 @@ const connected = ref(true)
 const offlineReady = ref(false)
 const storageAvailable = ref(false)
 const syncing = ref(false)
-let store: Awaited<ReturnType<typeof abrirAlmacenCompras>>
-type Queue = Awaited<ReturnType<typeof store.read>>['queue']
+type AlmacenCompras = Awaited<ReturnType<typeof abrirAlmacenCompras>>
+let store: AlmacenCompras | undefined
+type Queue = Awaited<ReturnType<AlmacenCompras['read']>>['queue']
 const queue = ref<Queue>([])
 let registration: ServiceWorkerRegistration | undefined
 let channel: BroadcastChannel | undefined
@@ -104,7 +105,7 @@ const perform = async (action: () => Promise<void>, fallback: string, accessActi
       expired()
     } else {
       const message = status && (status < 500 || status === 503)
-        ? response.data?.statusMessage || response.data?.message || fallback
+        ? response.data?.message || response.data?.statusMessage || fallback
         : fallback
       if (modal.value === 'editor' || modal.value === 'delete') dialogError.value = message
       else error.value = message
@@ -171,7 +172,7 @@ const refresh = () => perform(load, 'No se pudo cargar el libro de compras.')
 
 const registerRetry = async () => {
   const background = (registration as (ServiceWorkerRegistration & { sync?: { register(tag: string): Promise<void> } }) | undefined)?.sync
-  if (background && granted.value && retryable.value) {
+  if (background && store && granted.value && retryable.value) {
     await background.register(store.syncTag).catch(() => {})
   }
 }
@@ -197,7 +198,10 @@ const synchronize = async () => {
 const changed = () => void loadLocal().catch(() => {
   error.value = 'No se pudo leer el libro guardado en este dispositivo.'
 })
-const online = () => void synchronize()
+const online = () => {
+  if (store) void synchronize()
+  else if (granted.value) void loadRemote(activeRange.value)
+}
 const offline = () => {
   connected.value = false
   void registerRetry()
@@ -209,7 +213,7 @@ const visible = () => {
 }
 const prepareWorker = async () => {
   if (import.meta.dev || !('serviceWorker' in navigator)) return
-  const worker = await navigator.serviceWorker.register('/compras-sw.js?v=2', {
+  const worker = await navigator.serviceWorker.register('/compras-sw.js?v=3', {
     scope: '/compras', updateViaCache: 'none'
   })
   if (worker.active) registration = worker
@@ -218,51 +222,68 @@ const prepareWorker = async () => {
   await registerRetry()
 }
 
-onMounted(async () => {
-  mounted = true
-  connected.value = navigator.onLine
-  await perform(async () => {
-    try {
-      store = await abrirAlmacenCompras()
-      storageAvailable.value = true
-    } catch {
-      storageAvailable.value = false
-    }
-    Object.assign(filters, leerPeriodoCompras() || monthRange)
-    activeRange.value = { ...filters }
-    if (store && typeof BroadcastChannel !== 'undefined') {
+const disableStorage = () => {
+  store = undefined
+  storageAvailable.value = false
+  offlineReady.value = false
+  channel?.close()
+  channel = undefined
+}
+
+const prepareStorage = async () => {
+  try {
+    const local = await abrirAlmacenCompras()
+    if (!mounted) return
+    store = local
+    storageAvailable.value = true
+    if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel(store.name)
       channel.onmessage = changed
     }
-    window.addEventListener('online', online)
-    window.addEventListener('offline', offline)
-    document.addEventListener('visibilitychange', visible)
-    timer = setInterval(() => {
-      changed()
-      if (!connected.value || retryable.value) online()
-    }, 15000)
-    void prepareWorker().catch(() => {})
-    if (navigator.onLine) {
-      try {
-        const status = await $fetch<{ granted: boolean; expiresAt: number | null }>('/api/compras/acceso', {
-          retry: 0, timeout: 5000
-        })
-        connected.value = true
-        if (store) await store.setSession(status.granted ? status.expiresAt : null)
-        granted.value = status.granted
-      } catch (issue) {
-        if ((issue as { statusCode?: number }).statusCode === 401 && store) await store.setSession(null)
-        connected.value = false
-      }
-    }
-    if (store && !granted.value) granted.value = Number(await store.session()) > Date.now()
-    if (!granted.value && !connected.value) error.value = 'Conéctate a internet para iniciar o renovar el acceso en este dispositivo.'
-  }, 'No se pudo abrir el almacenamiento de compras en este navegador.', true)
-  checking.value = false
-  if (granted.value) {
+  } catch {
+    disableStorage()
+  }
+}
+
+const restoreLocalAccess = async (expiresAt?: number | null) => {
+  try {
+    if (!store) return
+    if (expiresAt !== undefined) await store.setSession(expiresAt)
+    else granted.value = Number(await store.session()) > Date.now()
     await loadLocal()
-    if (store) online()
-    else await loadRemote(activeRange.value)
+  } catch {
+    disableStorage()
+  }
+}
+
+onMounted(async () => {
+  mounted = true
+  connected.value = navigator.onLine
+  Object.assign(filters, leerPeriodoCompras() || monthRange)
+  activeRange.value = { ...filters }
+  window.addEventListener('online', online)
+  window.addEventListener('offline', offline)
+  document.addEventListener('visibilitychange', visible)
+  timer = setInterval(() => {
+    changed()
+    if (!connected.value || retryable.value) online()
+  }, 15000)
+  const storage = prepareStorage()
+  const status = navigator.onLine
+    ? await $fetch<{ granted: boolean; expiresAt: number | null }>('/api/compras/acceso', {
+        retry: 0, timeout: 5000, cache: 'no-store'
+      }).catch(() => undefined)
+    : undefined
+  await storage
+  if (!mounted) return
+  if (store) void prepareWorker().catch(() => {})
+  connected.value = Boolean(status)
+  granted.value = status?.granted === true
+  await restoreLocalAccess(status ? status.granted ? status.expiresAt : null : undefined)
+  checking.value = false
+  if (granted.value) online()
+  else if (!connected.value) {
+    error.value = 'Conéctate a internet para iniciar o renovar el acceso en este dispositivo.'
   }
 })
 
@@ -280,13 +301,11 @@ const login = async () => {
     const response = await $fetch<{ expiresAt: number }>('/api/compras/acceso', {
       method: 'POST', body: { password: password.value }, timeout: 5000
     })
-    if (store) await store.setSession(response.expiresAt)
     connected.value = true
     password.value = ''
     granted.value = true
-    await loadLocal()
-    if (store) online()
-    else await loadRemote(activeRange.value)
+    await restoreLocalAccess(response.expiresAt)
+    online()
   }, 'No se pudo verificar el acceso. Comprueba tu conexión y vuelve a intentar.', true)
 }
 
