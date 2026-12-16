@@ -213,7 +213,7 @@ const visible = () => {
 }
 const prepareWorker = async () => {
   if (import.meta.dev || !('serviceWorker' in navigator)) return
-  const worker = await navigator.serviceWorker.register('/compras-sw.js?v=3', {
+  const worker = await navigator.serviceWorker.register('/compras-sw.js?v=4', {
     scope: '/compras', updateViaCache: 'none'
   })
   if (worker.active) registration = worker

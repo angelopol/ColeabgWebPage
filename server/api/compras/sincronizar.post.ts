@@ -7,7 +7,8 @@ const operationSchema = z.object({
   operationId: z.string().uuid(),
   id: z.string().uuid(),
   kind: z.enum(['create', 'update', 'delete']),
-  revision: z.string().regex(/^[0-9a-f]{16}$/i).optional(),
+  // Older clients stored the eight characters returned by SQL Server for ROWVERSION.
+  revision: z.string().refine(value => /^[0-9a-f]{16}$/i.test(value) || value.length === 8).optional(),
   after: z.string().uuid().optional(),
   compra: z.unknown().optional()
 }).refine(({ kind, after, revision }) => kind === 'create' ? !after && !revision : Boolean(after || revision))

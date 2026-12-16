@@ -1,4 +1,4 @@
-importScripts('/compras-offline-assets.js?v=3', '/compras-offline-db.js?v=3')
+importScripts('/compras-offline-assets.js?v=4', '/compras-offline-db.js?v=4')
 
 const cachePrefix = 'cab-compras-shell-'
 const cacheName = cachePrefix + self.comprasOfflineAssets.version

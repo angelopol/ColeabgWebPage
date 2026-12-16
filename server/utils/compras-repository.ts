@@ -17,7 +17,8 @@ export const listCompras = async ({ desde, hasta }: RangoCompras) => {
   const request = await comprasRequest()
   request.input('desde', sql.Date, desde).input('hasta', sql.Date, hasta)
   const { recordset } = await request.query<Compra>(`
-    SELECT id, CONVERT(varchar(10), fecha, 23) AS fecha, CONVERT(varchar(16), revision, 2) AS revision,
+    SELECT id, CONVERT(varchar(10), fecha, 23) AS fecha,
+      CONVERT(varchar(16), CONVERT(binary(8), revision), 2) AS revision,
       CONVERT(varchar(10), COALESCE(fechaOperacion, fecha), 23) AS fechaOperacion,
       ${fields.filter((key) => key !== 'fecha' && key !== 'fechaOperacion').map((key) => `[${key}]`).join(', ')}
     FROM dbo.ComprasIVA
@@ -85,7 +86,7 @@ export const syncCompra = async (operation: {
   request.input('operationId', sql.UniqueIdentifier, operation.operationId)
     .input('id', sql.UniqueIdentifier, operation.id)
     .input('kind', sql.VarChar(6), operation.kind)
-    .input('revision', sql.VarChar(16), operation.revision || null)
+    .input('revision', sql.NVarChar(16), operation.revision || null)
     .input('after', sql.UniqueIdentifier, operation.after || null)
   bindCompra(request, operation.compra)
 
@@ -103,12 +104,16 @@ export const syncCompra = async (operation: {
       IF EXISTS (SELECT 1 FROM dbo.ComprasIVASync WHERE operationId = @operationId AND compraId = @id)
       BEGIN
         COMMIT TRANSACTION;
-        SELECT CAST(0 AS bit) AS conflict, revision FROM dbo.ComprasIVASync WHERE operationId = @operationId;
+        SELECT CAST(0 AS bit) AS conflict,
+          CASE WHEN DATALENGTH(revision) = 8 THEN CONVERT(varchar(16), CONVERT(binary(8), revision), 2)
+            ELSE revision END AS revision
+        FROM dbo.ComprasIVASync WHERE operationId = @operationId;
         RETURN;
       END;
 
-      DECLARE @current varchar(16), @expected varchar(16) = @revision;
-      SELECT @current = CONVERT(varchar(16), revision, 2)
+      DECLARE @current varchar(16), @legacy nvarchar(16), @expected nvarchar(16) = @revision;
+      SELECT @current = CONVERT(varchar(16), CONVERT(binary(8), revision), 2),
+        @legacy = CONVERT(varchar(16), revision, 2)
       FROM dbo.ComprasIVA WITH (UPDLOCK, HOLDLOCK) WHERE id = @id;
       IF @after IS NOT NULL
       BEGIN
@@ -116,9 +121,13 @@ export const syncCompra = async (operation: {
         SELECT @expected = revision FROM dbo.ComprasIVASync WHERE operationId = @after AND compraId = @id;
       END;
 
+      DECLARE @matches bit = 0;
+      IF CONVERT(varbinary(32), UPPER(@expected)) = CONVERT(varbinary(32), CONVERT(nvarchar(16), @current))
+         OR CONVERT(varbinary(32), @expected) = CONVERT(varbinary(32), @legacy)
+        SET @matches = 1;
       IF (@kind = 'create' AND @current IS NOT NULL)
-         OR (@kind = 'update' AND (@current IS NULL OR @expected IS NULL OR @expected <> @current))
-         OR (@kind = 'delete' AND @current IS NOT NULL AND (@expected IS NULL OR @expected <> @current))
+         OR (@kind = 'update' AND @matches = 0)
+         OR (@kind = 'delete' AND @current IS NOT NULL AND @matches = 0)
       BEGIN
         COMMIT TRANSACTION;
         SELECT CAST(1 AS bit) AS conflict, @current AS revision;
@@ -128,11 +137,11 @@ export const syncCompra = async (operation: {
       DECLARE @changed TABLE (revision varchar(16));
       IF @kind = 'create'
         INSERT INTO dbo.ComprasIVA (id, ${fields.map((key) => `[${key}]`).join(', ')})
-        OUTPUT CONVERT(varchar(16), inserted.revision, 2) INTO @changed
+        OUTPUT CONVERT(varchar(16), CONVERT(binary(8), inserted.revision), 2) INTO @changed
         VALUES (@id, ${fields.map((key) => `@${key}`).join(', ')});
       ELSE IF @kind = 'update'
         UPDATE dbo.ComprasIVA SET ${fields.map((key) => `[${key}] = @${key}`).join(', ')}
-        OUTPUT CONVERT(varchar(16), inserted.revision, 2) INTO @changed WHERE id = @id;
+        OUTPUT CONVERT(varchar(16), CONVERT(binary(8), inserted.revision), 2) INTO @changed WHERE id = @id;
       ELSE
         DELETE FROM dbo.ComprasIVA WHERE id = @id;
 

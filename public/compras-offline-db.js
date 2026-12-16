@@ -162,7 +162,9 @@
     const queue = await transaction(['pending'], 'readonly', (store) => request(store.getAll()))
     const blocked = new Set()
     for (const entry of queue) {
-      if (entry.problem) blocked.add(entry.id)
+      const recoverLegacyRevision = entry.problem === 'Cambio pendiente inválido.'
+        && typeof entry.revision === 'string' && entry.revision.length === 8 && !entry.legacyRetried
+      if (entry.problem && !recoverLegacyRevision) blocked.add(entry.id)
       if (blocked.has(entry.id)) continue
       const { operationId, id, kind, revision, after, compra } = entry
       let response
@@ -184,6 +186,7 @@
         const error = await response.json().catch(() => ({}))
         await transaction(['pending'], 'readwrite', (pending) => request(pending.put({
           ...entry,
+          legacyRetried: recoverLegacyRevision || entry.legacyRetried,
           problem: error.message || 'El servidor no pudo aplicar este cambio.'
         })))
         blocked.add(id)
