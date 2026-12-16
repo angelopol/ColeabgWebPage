@@ -5,7 +5,9 @@ import {
   type BasesCompra, type Compra, type CompraDatos, type ProveedorCompra, type TasasCompra
 } from '~/utils/compras'
 
-const props = defineProps<{ compra: Compra | null; proveedores: ProveedorCompra[]; today: string; busy: boolean; error: string }>()
+const props = withDefaults(defineProps<{ compra: Compra | null; proveedores?: ProveedorCompra[]; today: string; busy: boolean; error: string }>(), {
+  proveedores: () => []
+})
 const emit = defineEmits<{
   close: []
   save: [record: CompraDatos & { calculo?: TasasCompra }]
@@ -30,14 +32,14 @@ const normalizarBusqueda = (value: string) =>
 const proveedoresVisibles = computed(() => {
   const consulta = normalizarBusqueda(buscarProveedor.value.trim())
   const consultaRif = consulta.replace(/[ .-]/g, '')
-  return props.proveedores.filter(({ rif, proveedor }) =>
+  return (props.proveedores || []).filter(({ rif, proveedor }) =>
     normalizarBusqueda(proveedor).includes(consulta)
     || (consultaRif && normalizarBusqueda(rif).replace(/[ .-]/g, '').includes(consultaRif))
   )
 })
 const elegirProveedor = (event: Event) => {
   const rif = (event.target as HTMLSelectElement).value
-  const seleccionado = props.proveedores.find((item) => item.rif === rif)
+  const seleccionado = (props.proveedores || []).find((item) => item.rif === rif)
   if (seleccionado) {
     form.rif = seleccionado.rif
     form.proveedor = seleccionado.proveedor
@@ -120,7 +122,7 @@ const save = () => {
               <input v-model="form.fechaOperacion" class="compras-field" type="date" required />
               <span class="mt-1 block font-normal text-slate-600">Determina el período del Libro de compras.</span>
             </label>
-            <div v-if="proveedores.length" class="grid gap-3 rounded-lg bg-slate-50 p-3 sm:col-span-2 sm:grid-cols-2">
+            <div v-if="(proveedores || []).length" class="grid gap-3 rounded-lg bg-slate-50 p-3 sm:col-span-2 sm:grid-cols-2">
               <label class="text-sm font-medium">Buscar proveedor guardado
                 <input v-model="buscarProveedor" class="compras-field" type="search" placeholder="RIF o razón social" />
               </label>

@@ -19,8 +19,8 @@
           db.createObjectStore('meta')
           db.createObjectStore('periods', { keyPath: ['desde', 'hasta'] })
         }
-        db.createObjectStore('suppliers', { keyPath: 'key' })
       }
+      if (!db.objectStoreNames.contains('suppliers')) db.createObjectStore('suppliers', { keyPath: 'key' })
       open.onsuccess = () => {
         const db = open.result
         db.onversionchange = () => { db.close(); connection = undefined }
