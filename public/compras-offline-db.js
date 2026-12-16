@@ -10,13 +10,16 @@
   })
   const database = () => {
     connection ??= new Promise((resolve, reject) => {
-      const open = indexedDB.open(name, 1)
-      open.onupgradeneeded = () => {
+      const open = indexedDB.open(name, 2)
+      open.onupgradeneeded = (event) => {
         const db = open.result
-        db.createObjectStore('records', { keyPath: 'id' })
-        db.createObjectStore('pending', { keyPath: 'sequence', autoIncrement: true })
-        db.createObjectStore('meta')
-        db.createObjectStore('periods', { keyPath: ['desde', 'hasta'] })
+        if (event.oldVersion === 0) {
+          db.createObjectStore('records', { keyPath: 'id' })
+          db.createObjectStore('pending', { keyPath: 'sequence', autoIncrement: true })
+          db.createObjectStore('meta')
+          db.createObjectStore('periods', { keyPath: ['desde', 'hasta'] })
+        }
+        db.createObjectStore('suppliers', { keyPath: 'key' })
       }
       open.onsuccess = () => {
         const db = open.result
@@ -66,11 +69,18 @@
     notify()
   }
 
-  const within = (row, range) => row.fecha >= range.desde && row.fecha <= range.hasta
-  const read = (range) => transaction(['records', 'pending', 'periods'], 'readonly', async (records, pending, periods) => {
-    const [saved, queue, cached] = await Promise.all([
-      request(records.getAll()), request(pending.getAll()), request(periods.getAll())
+  const operationDate = (row) => row.fechaOperacion || row.fecha
+  const within = (row, range) => operationDate(row) >= range.desde && operationDate(row) <= range.hasta
+  const supplier = ({ rif, proveedor }) => ({ key: rif.replace(/[ .-]/g, '').toUpperCase(), rif, proveedor })
+  const read = (range) => transaction(['records', 'pending', 'periods', 'suppliers'], 'readonly', async (records, pending, periods, suppliers) => {
+    const [saved, queue, cached, catalog] = await Promise.all([
+      request(records.getAll()), request(pending.getAll()), request(periods.getAll()), request(suppliers.getAll())
     ])
+    const providers = new Map()
+    for (const row of [...saved, ...catalog, ...queue.filter(({ kind }) => kind !== 'delete').map(({ snapshot }) => snapshot)]) {
+      const entry = supplier(row)
+      if (entry.key && entry.proveedor) providers.set(entry.key, entry)
+    }
     const visible = new Map(saved.filter((row) => within(row, range)).map((row) => [row.id, row]))
     for (const entry of queue) {
       if (entry.kind === 'delete' || !within(entry.snapshot, range)) visible.delete(entry.id)
@@ -78,7 +88,8 @@
     }
     return {
       queue,
-      records: [...visible.values()].sort((a, b) => a.fecha.localeCompare(b.fecha)),
+      records: [...visible.values()].sort((a, b) => operationDate(a).localeCompare(operationDate(b))),
+      suppliers: [...providers.values()].sort((a, b) => a.proveedor.localeCompare(b.proveedor, 'es')),
       complete: cached.some(({ desde, hasta }) => desde <= range.desde && hasta >= range.hasta)
     }
   })
@@ -117,14 +128,20 @@
   const refresh = ({ desde, hasta }) => exclusive(async () => {
     const range = { desde, hasta }
     const params = new URLSearchParams(range)
+    const catalog = fetchWithTimeout('/api/compras/proveedores')
+      .then((response) => response.ok ? response.json() : null).catch(() => null)
     const response = await fetchWithTimeout('/api/compras/reporte?' + params)
     if (response.status === 401) await setSession(null)
     if (!response.ok) return response.status
     const report = await response.json()
-    await transaction(['records', 'periods'], 'readwrite', async (records, periods) => {
+    const providers = await catalog
+    await transaction(['records', 'periods', 'suppliers'], 'readwrite', async (records, periods, suppliers) => {
       const previous = await request(records.getAll())
       for (const row of previous) if (within(row, range)) records.delete(row.id)
       for (const row of report.compras) records.put(row)
+      if (Array.isArray(providers)) {
+        for (const row of providers) suppliers.put(supplier(row))
+      }
       periods.put(range)
     })
     return 200
@@ -164,9 +181,13 @@
         continue
       }
       const result = await response.json()
-      await transaction(['records', 'pending'], 'readwrite', (records, pending) => {
+      await transaction(['records', 'pending', 'suppliers'], 'readwrite', (records, pending, suppliers) => {
         if (kind === 'delete') records.delete(id)
-        else records.put({ ...entry.snapshot, revision: result.revision })
+        else {
+          records.put({ ...entry.snapshot, revision: result.revision })
+          const provider = supplier(entry.snapshot)
+          if (provider.key && provider.proveedor) suppliers.put(provider)
+        }
         pending.delete(entry.sequence)
       })
       notify()

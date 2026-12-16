@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   calcularCompra, camposMonto, camposTexto, conceptos, construirReporteCompras, fechaDeReporte, fechaLocalCompras,
-  montoDeReporte, montoMaximoCompra, type Compra, type RangoCompras, type ReporteCompras
+  montoDeReporte, montoMaximoCompra, type Compra, type ProveedorCompra, type RangoCompras, type ReporteCompras
 } from '~/utils/compras'
 import { abrirAlmacenCompras, guardarPeriodoCompras, leerPeriodoCompras, type CompraEntrada } from '~/utils/compras-offline'
 
@@ -25,6 +25,7 @@ const feedback = ref('')
 const dialogError = ref('')
 const modal = ref<'editor' | 'delete' | 'report' | null>(null)
 const selected = ref<Compra | null>(null)
+const suppliers = ref<ProveedorCompra[]>([])
 const search = ref('')
 const activeRange = ref<RangoCompras>({ ...monthRange })
 const complete = ref(false)
@@ -76,6 +77,7 @@ const resetSession = () => {
   closeModal()
   granted.value = false
   listing.value = null
+  suppliers.value = []
   queue.value = []
   complete.value = false
   search.value = ''
@@ -122,6 +124,7 @@ const loadLocal = async () => {
   const data = await store.read(current)
   if (!granted.value || current !== activeRange.value) return
   queue.value = data.queue
+  suppliers.value = data.suppliers
   complete.value = data.complete
   listing.value = construirReporteCompras(current, data.records)
 }
@@ -289,8 +292,8 @@ const save = (record: CompraEntrada) =>
     closeModal()
     feedback.value = previous ? 'Cambios guardados en este dispositivo.' : 'Compra guardada en este dispositivo.'
     const { desde, hasta } = activeRange.value
-    filters.desde = record.fecha < desde ? record.fecha : desde
-    filters.hasta = record.fecha > hasta ? record.fecha : hasta
+    filters.desde = record.fechaOperacion < desde ? record.fechaOperacion : desde
+    filters.hasta = record.fechaOperacion > hasta ? record.fechaOperacion : hasta
     activeRange.value = { ...filters }
     guardarPeriodoCompras(activeRange.value)
     search.value = ''
@@ -395,7 +398,7 @@ const preview = async (range: RangoCompras) => {
           <table v-if="rows.length" class="w-full table-fixed text-left text-sm sm:table-auto" aria-label="Compras registradas">
             <thead class="border-y border-slate-200 bg-slate-50 text-slate-600">
               <tr>
-                <th class="hidden px-3 py-3 md:table-cell md:pl-6" scope="col">Fecha</th>
+                <th class="hidden px-3 py-3 md:table-cell md:pl-6" scope="col">Fecha de operación</th>
                 <th class="w-[40%] px-3 py-3 sm:w-auto sm:pl-6 md:pl-3" scope="col">Proveedor</th>
                 <th class="hidden px-3 py-3 sm:table-cell" scope="col">Documento</th>
                 <th class="w-[32%] px-1 py-3 text-right sm:w-auto sm:px-3" scope="col">Total (Bs.)</th>
@@ -404,16 +407,19 @@ const preview = async (range: RangoCompras) => {
             </thead>
             <tbody class="divide-y divide-slate-200">
               <tr v-for="compra in rows" :key="compra.id" class="hover:bg-slate-50">
-                <td class="hidden whitespace-nowrap px-3 py-3 md:table-cell md:pl-6">{{ fechaDeReporte(compra.fecha) }}</td>
+                <td class="hidden whitespace-nowrap px-3 py-3 md:table-cell md:pl-6">{{ fechaDeReporte(compra.fechaOperacion || compra.fecha) }}</td>
                 <td class="break-words px-3 py-3 sm:pl-6 md:pl-3">
                   <p class="font-semibold">{{ compra.proveedor }}</p>
                   <p class="text-sm text-slate-600">{{ compra.rif }}</p>
                   <p v-if="pendingIds.has(compra.id)" class="text-sm font-medium text-amber-900">Pendiente de sincronizar</p>
-                  <p class="mt-1 text-sm text-slate-600 sm:hidden">{{ documento(compra) }} · {{ fechaDeReporte(compra.fecha) }}</p>
+                  <p class="mt-1 text-sm text-slate-600 sm:hidden">{{ documento(compra) }} · {{ fechaDeReporte(compra.fechaOperacion || compra.fecha) }}</p>
                 </td>
                 <td class="hidden break-all px-3 py-3 sm:table-cell">
                   <p class="font-medium">{{ documento(compra) }}</p>
-                  <p class="text-sm text-slate-600">{{ tipoDocumento(compra) }}<span class="md:hidden"> · {{ fechaDeReporte(compra.fecha) }}</span></p>
+                  <p class="text-sm text-slate-600">{{ tipoDocumento(compra) }}<span class="md:hidden"> · {{ fechaDeReporte(compra.fechaOperacion || compra.fecha) }}</span></p>
+                  <p v-if="compra.fechaOperacion && compra.fechaOperacion !== compra.fecha" class="text-sm text-slate-600">
+                    Emisión {{ fechaDeReporte(compra.fecha) }}
+                  </p>
                 </td>
                 <td class="break-all px-1 py-3 text-right font-semibold tabular-nums sm:whitespace-nowrap sm:px-3">{{ montoDeReporte(compra.total) }}</td>
                 <td class="py-2 pl-1 pr-3 text-right sm:px-6">
@@ -431,7 +437,7 @@ const preview = async (range: RangoCompras) => {
         </div>
       </div>
 
-      <AppComprasEditor v-if="modal === 'editor'" :compra="selected" :today="today" :busy="busy" :error="dialogError" @close="closeModal" @save="save" />
+      <AppComprasEditor v-if="modal === 'editor'" :compra="selected" :proveedores="suppliers" :today="today" :busy="busy" :error="dialogError" @close="closeModal" @save="save" />
       <AppComprasDialogoReporte v-if="modal === 'report'" :range="activeRange" :consultar="preview" :can-export="canExport" @close="closeModal" />
       <AppComprasModal v-if="modal === 'delete' && selected" title="Eliminar compra" :busy="busy" @close="closeModal">
         <div class="space-y-4 px-4 py-5 sm:px-6">

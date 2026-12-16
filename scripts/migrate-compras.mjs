@@ -33,7 +33,7 @@ const migrate = async () => {
     throw new Error('DB_PORT debe ser un puerto TCP válido.')
   }
 
-  const migrations = ['20261201_create_compras_iva', '20261201_compras_offline']
+  const migrations = ['20261201_create_compras_iva', '20261201_compras_offline', '20261216_compras_proveedores_fecha']
   const pool = new sql.ConnectionPool(config)
   try {
     await pool.connect()

@@ -1,4 +1,4 @@
-import type { Compra, CompraDatos, RangoCompras, TasasCompra } from '~/utils/compras'
+import type { Compra, CompraDatos, ProveedorCompra, RangoCompras, TasasCompra } from '~/utils/compras'
 
 export type CompraEntrada = CompraDatos & { calculo?: TasasCompra }
 
@@ -11,7 +11,7 @@ export type CambioCompra = {
 }
 
 type EntradaPendiente = CambioCompra & { operationId: string; problem?: string }
-type EstadoLibro = { queue: EntradaPendiente[]; records: Compra[]; complete: boolean }
+type EstadoLibro = { queue: EntradaPendiente[]; records: Compra[]; suppliers: ProveedorCompra[]; complete: boolean }
 type AlmacenCompras = {
   name: string
   syncTag: string

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { dbRequest, sql, type DbRequest } from '~/server/utils/db'
-import { camposMonto, camposTexto, type Compra, type CompraDatos, type RangoCompras } from '~/utils/compras'
+import { camposMonto, camposTexto, type Compra, type CompraDatos, type ProveedorCompra, type RangoCompras } from '~/utils/compras'
 
 const fields = [...camposTexto, ...camposMonto].map(({ key }) => key)
 const comprasRequest = () =>
@@ -18,17 +18,28 @@ export const listCompras = async ({ desde, hasta }: RangoCompras) => {
   request.input('desde', sql.Date, desde).input('hasta', sql.Date, hasta)
   const { recordset } = await request.query<Compra>(`
     SELECT id, CONVERT(varchar(10), fecha, 23) AS fecha, CONVERT(varchar(16), revision, 2) AS revision,
-      ${fields.filter((key) => key !== 'fecha').map((key) => `[${key}]`).join(', ')}
+      CONVERT(varchar(10), COALESCE(fechaOperacion, fecha), 23) AS fechaOperacion,
+      ${fields.filter((key) => key !== 'fecha' && key !== 'fechaOperacion').map((key) => `[${key}]`).join(', ')}
     FROM dbo.ComprasIVA
-    WHERE fecha BETWEEN @desde AND @hasta
-    ORDER BY fecha, creada, id
+    WHERE fechaOperacion BETWEEN @desde AND @hasta
+       OR (fechaOperacion IS NULL AND fecha BETWEEN @desde AND @hasta)
+    ORDER BY COALESCE(fechaOperacion, fecha), creada, id
   `)
+  return recordset
+}
+
+export const listProveedoresCompras = async () => {
+  const request = await comprasRequest()
+  const { recordset } = await request.query<ProveedorCompra>(
+    'SELECT rif, proveedor FROM dbo.ComprasIVAProveedores ORDER BY proveedor, rif'
+  )
   return recordset
 }
 
 const bindCompra = (request: DbRequest, compra?: CompraDatos) => {
   for (const { key, max } of camposTexto) {
-    request.input(key, key === 'fecha' ? sql.Date : sql.NVarChar(max), compra?.[key] ?? null)
+    const isDate = key === 'fecha' || key === 'fechaOperacion'
+    request.input(key, isDate ? sql.Date : sql.NVarChar(max), compra?.[key] ?? null)
   }
   for (const { key } of camposMonto) request.input(key, sql.Decimal(15, 4), compra?.[key] ?? null)
 }
@@ -39,11 +50,17 @@ export const saveCompra = async (compra: CompraDatos, id?: string) => {
   request.input('id', sql.UniqueIdentifier, target)
   bindCompra(request, compra)
 
-  const { recordset } = await request.query<{ id: string }>(id
+  const statement = id
     ? `UPDATE dbo.ComprasIVA SET ${fields.map((key) => `[${key}] = @${key}`).join(', ')}
-       OUTPUT inserted.id WHERE id = @id`
+       OUTPUT inserted.id INTO @changed WHERE id = @id`
     : `INSERT INTO dbo.ComprasIVA (id, ${fields.map((key) => `[${key}]`).join(', ')})
-       OUTPUT inserted.id VALUES (@id, ${fields.map((key) => `@${key}`).join(', ')})`)
+       OUTPUT inserted.id INTO @changed VALUES (@id, ${fields.map((key) => `@${key}`).join(', ')})`
+  const { recordset } = await request.query<{ id: string }>(`
+    SET NOCOUNT ON;
+    DECLARE @changed TABLE (id uniqueidentifier);
+    ${statement};
+    SELECT id FROM @changed;
+  `)
   if (!recordset.length) throw createError({ statusCode: 404, statusMessage: 'No se encontró la compra.' })
   return { id: recordset[0].id }
 }

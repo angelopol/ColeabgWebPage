@@ -43,6 +43,7 @@ const compraSchema = z.object({
   })),
   ...Object.fromEntries(camposMonto.map(({ key }) => [key, key === 'total' ? monto : monto.default(0)])),
   fecha,
+  fechaOperacion: fecha.optional(),
   concepto: z.enum(conceptos.map(({ key }) => key) as ['FC', 'ND', 'NC'])
 }).refine((compra: CompraDatos) => compra.concepto === 'FC' ? compra.factura : compra.nota)
 
@@ -73,7 +74,7 @@ export const parseCompra = (input: unknown): CompraDatos => {
       statusMessage: 'Revise la fecha, el proveedor, el RIF, el número de factura o nota y los montos con hasta cuatro decimales.'
     })
   }
-  return result.data
+  return { ...result.data, fechaOperacion: result.data.fechaOperacion ?? result.data.fecha }
 }
 
 export const parseCompraId = (value: string | undefined): string => {

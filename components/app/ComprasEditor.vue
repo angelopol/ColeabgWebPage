@@ -2,10 +2,10 @@
 import {
   alicuotasCompra, calcularCompra, camposMonto, camposTexto, conceptos,
   montoDeReporte, montoMaximoCompra, tasasInicialesCompra,
-  type BasesCompra, type Compra, type CompraDatos, type TasasCompra
+  type BasesCompra, type Compra, type CompraDatos, type ProveedorCompra, type TasasCompra
 } from '~/utils/compras'
 
-const props = defineProps<{ compra: Compra | null; today: string; busy: boolean; error: string }>()
+const props = defineProps<{ compra: Compra | null; proveedores: ProveedorCompra[]; today: string; busy: boolean; error: string }>()
 const emit = defineEmits<{
   close: []
   save: [record: CompraDatos & { calculo?: TasasCompra }]
@@ -15,9 +15,35 @@ const blank = {
   ...Object.fromEntries(camposTexto.map(({ key }) => [key, ''])),
   ...Object.fromEntries(camposMonto.map(({ key }) => [key, 0])),
   fecha: props.today,
+  fechaOperacion: props.today,
   concepto: 'FC'
 } as CompraDatos
-const form = reactive<CompraDatos>(props.compra ? { ...props.compra } : blank)
+const form = reactive<CompraDatos>(props.compra
+  ? { ...props.compra, fechaOperacion: props.compra.fechaOperacion || props.compra.fecha }
+  : blank)
+watch(() => form.fecha, (fecha, anterior) => {
+  if (!form.fechaOperacion || form.fechaOperacion === anterior) form.fechaOperacion = fecha
+})
+const buscarProveedor = ref('')
+const normalizarBusqueda = (value: string) =>
+  value.toLocaleLowerCase('es').normalize('NFD').replace(/\p{M}/gu, '')
+const proveedoresVisibles = computed(() => {
+  const consulta = normalizarBusqueda(buscarProveedor.value.trim())
+  const consultaRif = consulta.replace(/[ .-]/g, '')
+  return props.proveedores.filter(({ rif, proveedor }) =>
+    normalizarBusqueda(proveedor).includes(consulta)
+    || (consultaRif && normalizarBusqueda(rif).replace(/[ .-]/g, '').includes(consultaRif))
+  )
+})
+const elegirProveedor = (event: Event) => {
+  const rif = (event.target as HTMLSelectElement).value
+  const seleccionado = props.proveedores.find((item) => item.rif === rif)
+  if (seleccionado) {
+    form.rif = seleccionado.rif
+    form.proveedor = seleccionado.proveedor
+    buscarProveedor.value = ''
+  }
+}
 const manual = ref(Boolean(props.compra))
 const tasas = reactive({ ...tasasInicialesCompra })
 const montosPrincipales = camposMonto.filter(({ key }) => ['baseGeneral', 'ivaGeneral', 'total'].includes(key))
@@ -87,8 +113,29 @@ const save = () => {
                 <option v-for="concepto in conceptos" :key="concepto.key" :value="concepto.key">{{ concepto.label }}</option>
               </select>
             </label>
-            <label class="text-sm font-medium">Fecha
+            <label class="text-sm font-medium">Fecha de emisión
               <input v-model="form.fecha" class="compras-field" type="date" required autofocus />
+            </label>
+            <label class="text-sm font-medium">Fecha de operación
+              <input v-model="form.fechaOperacion" class="compras-field" type="date" required />
+              <span class="mt-1 block font-normal text-slate-600">Determina el período del Libro de compras.</span>
+            </label>
+            <div v-if="proveedores.length" class="grid gap-3 rounded-lg bg-slate-50 p-3 sm:col-span-2 sm:grid-cols-2">
+              <label class="text-sm font-medium">Buscar proveedor guardado
+                <input v-model="buscarProveedor" class="compras-field" type="search" placeholder="RIF o razón social" />
+              </label>
+              <label class="min-w-0 text-sm font-medium">Seleccionar proveedor
+                <select :value="form.rif" class="compras-field" @change="elegirProveedor">
+                  <option value="">{{ proveedoresVisibles.length ? 'Selecciona un proveedor' : 'Sin coincidencias' }}</option>
+                  <option v-for="item in proveedoresVisibles" :key="item.rif" :value="item.rif">{{ item.proveedor }} · {{ item.rif }}</option>
+                </select>
+              </label>
+            </div>
+            <label class="text-sm font-medium">RIF del proveedor
+              <input v-model.trim="form.rif" class="compras-field" type="text" maxlength="24" spellcheck="false" required />
+            </label>
+            <label class="text-sm font-medium">Razón social
+              <input v-model.trim="form.proveedor" class="compras-field" type="text" maxlength="200" required />
             </label>
             <template v-for="campo in documento" :key="campo.key">
               <label
@@ -105,12 +152,6 @@ const save = () => {
                 />
               </label>
             </template>
-            <label class="text-sm font-medium">RIF del proveedor
-              <input v-model.trim="form.rif" class="compras-field" type="text" maxlength="24" spellcheck="false" required />
-            </label>
-            <label class="text-sm font-medium">Razón social
-              <input v-model.trim="form.proveedor" class="compras-field" type="text" maxlength="200" required />
-            </label>
           </div>
         </section>
 

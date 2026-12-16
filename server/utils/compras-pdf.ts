@@ -93,7 +93,7 @@ export const buildComprasPdf = (report: ReporteCompras) => {
     const cells = columnasCompras.map(({ key }, i) => {
       if (key === 'linea') return [String(index + 1)]
       if (esMontoCompra(key)) return [montoDeReporte(compra[key])]
-      if (key === 'fecha') return [fechaDeReporte(compra.fecha)]
+      if (key === 'fechaOperacion') return [fechaDeReporte(compra.fechaOperacion || compra.fecha)]
       if (key !== 'proveedor' && compra[key].length <= 20) return [compra[key]]
       return wrap(compra[key], widths[i] - 6, bodySize)
     })
@@ -117,8 +117,9 @@ export const buildComprasPdf = (report: ReporteCompras) => {
   box(margin, y, width - margin * 2, 15, 0.85)
   text('Totales del período', margin + 3, y + 10, bodySize, true)
   camposMonto.forEach(({ key }, i) => {
+    const column = gruposCompras[0].span + i
     const value = montoDeReporte(report.totales[key])
-    text(value, positions[i + 10] - 3, y + 10, fit(value, i + 9, bodySize), true, 'right')
+    text(value, positions[column + 1] - 3, y + 10, fit(value, column, bodySize), true, 'right')
   })
 
   const summaryLeft = width - margin - 420

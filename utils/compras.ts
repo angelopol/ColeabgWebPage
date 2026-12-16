@@ -1,12 +1,11 @@
 export const camposDocumento = [
-  { key: 'fecha', label: 'Fecha', width: 49, max: 10, required: true },
-  { key: 'concepto', label: 'Concepto', width: 41, max: 12, required: true },
+  { key: 'fechaOperacion', label: 'Fecha', width: 49, max: 10, required: true },
+  { key: 'rif', label: 'RIF proveedor', width: 69, max: 24, required: true },
+  { key: 'proveedor', label: 'Razón social', width: 145, max: 200, required: true },
   { key: 'factura', label: 'N.º factura', width: 63, max: 60 },
   { key: 'nota', label: 'Doc. ND/NC', width: 58, max: 60 },
   { key: 'control', label: 'N.º control', width: 60, max: 60 },
-  { key: 'afectado', label: 'Doc. afectado', width: 63, max: 60 },
-  { key: 'rif', label: 'RIF', width: 57, max: 24, required: true },
-  { key: 'proveedor', label: 'Razón social', width: 145, max: 200, required: true }
+  { key: 'afectado', label: 'Doc. afectado', width: 63, max: 60 }
 ] as const
 
 export const camposMonto = [
@@ -24,7 +23,12 @@ export const camposMonto = [
 export const campoComprobante = {
   key: 'comprobante', label: 'N.º comprobante', width: 73, max: 60
 } as const
-export const camposTexto = [...camposDocumento, campoComprobante] as const
+export const camposTexto = [
+  ...camposDocumento,
+  { key: 'fecha', max: 10, required: true },
+  { key: 'concepto', max: 12, required: true },
+  campoComprobante
+] as const
 export const conceptos = [
   { key: 'FC', label: 'Factura' },
   { key: 'ND', label: 'Nota de débito' },
@@ -36,6 +40,7 @@ export type CompraDatos = Record<(typeof camposTexto)[number]['key'], string>
 export type BasesCompra = Pick<CompraDatos, 'exento' | 'baseGeneral' | 'baseReducida' | 'baseAdicional'>
 export type TasasCompra = { general: number; reducida: number; adicional: number; retencion: number }
 export type Compra = CompraDatos & { id: string; revision?: string }
+export type ProveedorCompra = Pick<CompraDatos, 'rif' | 'proveedor'>
 export type RangoCompras = { desde: string; hasta: string }
 export type ReporteCompras = RangoCompras & {
   compras: Compra[]
@@ -102,7 +107,7 @@ export const columnasCompras = [
 ] as const
 
 export const gruposCompras = [
-  { label: 'Documento y proveedor', span: 9 },
+  { label: 'Documento y proveedor', span: camposDocumento.length + 1 },
   { label: 'Compras', span: 2 },
   { label: 'Alícuota general', span: 2 },
   { label: 'Alícuota reducida', span: 2 },

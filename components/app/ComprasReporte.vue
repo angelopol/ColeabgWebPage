@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {
-  columnasCompras, esMontoCompra, fechaDeReporte, gruposCompras, montoDeReporte,
+  camposMonto, columnasCompras, esMontoCompra, fechaDeReporte, gruposCompras, montoDeReporte,
   resumenCompras, tituloCompras, type Compra, type ReporteCompras
 } from '~/utils/compras'
 
 defineProps<{ report: ReporteCompras }>()
 
 const valor = (compra: Compra, key: Exclude<(typeof columnasCompras)[number]['key'], 'linea'>) => {
-  if (key === 'fecha') return fechaDeReporte(compra.fecha)
+  if (key === 'fechaOperacion') return fechaDeReporte(compra.fechaOperacion || compra.fecha)
   return esMontoCompra(key) ? montoDeReporte(compra[key]) : compra[key]
 }
 </script>
@@ -50,8 +50,8 @@ const valor = (compra: Compra, key: Exclude<(typeof columnasCompras)[number]['ke
         </tbody>
         <tfoot class="bg-slate-200 font-semibold">
           <tr>
-            <th colspan="9" scope="row" class="text-left">Totales del período</th>
-            <td v-for="column in columnasCompras.slice(9, 18)" :key="column.key" class="text-right tabular-nums">
+            <th :colspan="gruposCompras[0].span" scope="row" class="text-left">Totales del período</th>
+            <td v-for="column in camposMonto" :key="column.key" class="text-right tabular-nums">
               {{ esMontoCompra(column.key) ? montoDeReporte(report.totales[column.key]) : '' }}
             </td>
             <td></td>
